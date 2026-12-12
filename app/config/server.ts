@@ -8,7 +8,7 @@ declare global {
       PROXY_URL?: string; // docker only
 
       OPENAI_API_KEY?: string;
-      CODE?: string;
+      NEXTCHAT_ACCESS_CODE?: string;
 
       BASE_URL?: string;
       OPENAI_ORG_ID?: string; // openai only
@@ -101,7 +101,7 @@ declare global {
 }
 
 const ACCESS_CODES = (function getAccessCodes(): Set<string> {
-  const code = process.env.CODE;
+  const code = process.env.NEXTCHAT_ACCESS_CODE;
 
   try {
     const codes = (code?.split(",") ?? [])
@@ -122,7 +122,7 @@ function getApiKey(keys?: string) {
     console.log(
       `[Server Config] using ${randomIndex + 1} of ${
         apiKeys.length
-      } api key - ${apiKey}`,
+      } api key`,
     );
   }
 
@@ -213,8 +213,8 @@ export const getServerSideConfig = () => {
     bytedanceUrl: process.env.BYTEDANCE_URL,
 
     isAlibaba,
-    alibabaUrl: process.env.ALIBABA_URL,
     alibabaApiKey: getApiKey(process.env.ALIBABA_API_KEY),
+    alibabaUrl: process.env.ALIBABA_URL,
 
     isTencent,
     tencentUrl: process.env.TENCENT_URL,
@@ -259,7 +259,7 @@ export const getServerSideConfig = () => {
     gaId: process.env.GA_ID || DEFAULT_GA_ID,
 
     needCode: ACCESS_CODES.size > 0,
-    code: process.env.CODE,
+    code: process.env.NEXTCHAT_ACCESS_CODE,
     codes: ACCESS_CODES,
 
     proxyUrl: process.env.PROXY_URL,

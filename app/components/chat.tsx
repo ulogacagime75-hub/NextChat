@@ -1168,7 +1168,6 @@ function _Chat() {
 
       // auto sync mask config from global config
       if (session.mask.syncGlobalConfig) {
-        console.log("[Mask] syncing from global, name = ", session.mask.name);
         session.mask.modelConfig = { ...config.modelConfig };
       }
     });
@@ -1227,7 +1226,7 @@ function _Chat() {
     );
 
     if (resendingIndex < 0 || resendingIndex >= session.messages.length) {
-      console.error("[Chat] failed to find resending message", message);
+      console.error("[Chat] failed to find resending message");
       return;
     }
 
@@ -1255,7 +1254,7 @@ function _Chat() {
     }
 
     if (userMessage === undefined) {
-      console.error("[Chat] failed to resend", message);
+      console.error("[Chat] failed to resend");
       return;
     }
 
@@ -1323,7 +1322,7 @@ function _Chat() {
           setSpeechStatus(false);
         })
         .catch((e) => {
-          console.error("[OpenAI Speech]", e);
+          console.error("[OpenAI Speech] operation failed");
           showToast(prettyObject(e));
           setSpeechStatus(false);
         })
@@ -1449,7 +1448,6 @@ function _Chat() {
     },
     code: (text) => {
       if (accessStore.disableFastLink) return;
-      console.log("[Command] got code from url: ", text);
       showConfirm(Locale.URLCommand.Code + `code = ${text}`).then((res) => {
         if (res) {
           accessStore.update((access) => (access.accessCode = text));
@@ -1464,8 +1462,6 @@ function _Chat() {
           key?: string;
           url?: string;
         };
-
-        console.log("[Command] got settings from url: ", payload);
 
         if (payload.key || payload.url) {
           showConfirm(
@@ -1485,7 +1481,7 @@ function _Chat() {
           });
         }
       } catch {
-        console.error("[Command] failed to get settings from url: ", text);
+        console.error("[Command] failed to get settings from url");
       }
     },
   });

@@ -541,7 +541,7 @@ function SyncItems() {
                     showToast(Locale.Settings.Sync.Success);
                   } catch (e) {
                     showToast(Locale.Settings.Sync.Fail);
-                    console.error("[Sync]", e);
+                    console.error("[Sync] operation failed");
                   }
                 }}
               />

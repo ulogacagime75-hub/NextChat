@@ -139,25 +139,10 @@ async function handle(
     duplex: "half",
   };
 
-  let fetchResult;
-
-  try {
-    fetchResult = await fetch(targetUrl, fetchOptions);
-  } finally {
-    console.log(
-      "[Any Proxy]",
-      targetUrl,
-      {
-        method: method,
-      },
-      {
-        status: fetchResult?.status,
-        statusText: fetchResult?.statusText,
-      },
-    );
-  }
-
-  return fetchResult;
+  const response = await fetch(targetUrl, fetchOptions);
+  if (!response.ok)
+    console.warn("[WebDAV] upstream request failed", response.status);
+  return response;
 }
 
 export const PUT = handle;

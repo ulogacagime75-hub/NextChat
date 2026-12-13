@@ -77,7 +77,7 @@ export const useSyncStore = createPersistStore(
         setLocalAppState(localState);
         location.reload();
       } catch (e) {
-        console.error("[Import]", e);
+        console.error("[Import] operation failed");
         showToast(Locale.Settings.Sync.ImportFailed);
       }
     },
@@ -110,7 +110,7 @@ export const useSyncStore = createPersistStore(
           setLocalAppState(localState);
         }
       } catch (e) {
-        console.log("[Sync] failed to get remote state", e);
+        console.error("[Sync] failed to get remote state");
         throw e;
       }
 

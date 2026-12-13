@@ -21,10 +21,9 @@ export function createUpstashClient(store: SyncStore) {
           method: "GET",
           headers: this.headers(),
         });
-        console.log("[Upstash] check", res.status, res.statusText);
         return [200].includes(res.status);
       } catch (e) {
-        console.error("[Upstash] failed to check", e);
+        console.error("[Upstash] failed to check");
       }
       return false;
     },
@@ -35,7 +34,6 @@ export function createUpstashClient(store: SyncStore) {
         headers: this.headers(),
       });
 
-      console.log("[Upstash] get key = ", key, res.status, res.statusText);
       const resJson = (await res.json()) as { result: string };
 
       return resJson.result;
@@ -48,7 +46,6 @@ export function createUpstashClient(store: SyncStore) {
         body: value,
       });
 
-      console.log("[Upstash] set key = ", key, res.status, res.statusText);
     },
 
     async get() {
@@ -60,7 +57,6 @@ export function createUpstashClient(store: SyncStore) {
           .fill(0)
           .map((_, i) => this.redisGet(chunkIndexKey(i))),
       );
-      console.log("[Upstash] get full chunks", chunks);
       return chunks.join("");
     },
 

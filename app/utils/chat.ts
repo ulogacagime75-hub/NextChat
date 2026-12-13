@@ -84,7 +84,7 @@ export async function preProcessImageContentBase(
         const url = await cacheImageToBase64Image(part?.image_url?.url);
         result.push(await transformImageUrl(url));
       } catch (error) {
-        console.error("Error processing image URL:", error);
+        console.error("Error processing image URL");
       }
     } else {
       result.push({ ...part });
@@ -156,7 +156,6 @@ export function uploadImage(file: Blob): Promise<string> {
   })
     .then((res) => res.json())
     .then((res) => {
-      // console.log("res", res);
       if (res?.code == 0 && res?.data) {
         return res?.data;
       }
@@ -322,7 +321,6 @@ export function stream(
       async onopen(res) {
         clearTimeout(requestTimeoutId);
         const contentType = res.headers.get("content-type");
-        console.log("[Request] response content type: ", contentType);
         responseRes = res;
 
         if (contentType?.startsWith("text/plain")) {
@@ -372,7 +370,7 @@ export function stream(
             remainText += chunk;
           }
         } catch (e) {
-          console.error("[Request] parse error", text, msg, e);
+          console.error("[Request] parse error");
         }
       },
       onclose() {
@@ -548,7 +546,6 @@ export function streamWithThink(
       async onopen(res) {
         clearTimeout(requestTimeoutId);
         const contentType = res.headers.get("content-type");
-        console.log("[Request] response content type: ", contentType);
         responseRes = res;
 
         if (contentType?.startsWith("text/plain")) {
@@ -648,7 +645,7 @@ export function streamWithThink(
             }
           }
         } catch (e) {
-          console.error("[Request] parse error", text, msg, e);
+          console.error("[Request] parse error");
           // Don't throw error for parse failures, just log them
         }
       },

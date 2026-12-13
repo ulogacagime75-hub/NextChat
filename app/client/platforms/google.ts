@@ -49,8 +49,6 @@ export class GeminiProApi implements LLMApi {
       baseUrl = "https://" + baseUrl;
     }
 
-    console.log("[Proxy Endpoint] ", baseUrl, path);
-
     let chatPath = [baseUrl, path].join("/");
     if (shouldStream) {
       chatPath += chatPath.includes("?") ? "&alt=sse" : "?alt=sse";
@@ -59,8 +57,6 @@ export class GeminiProApi implements LLMApi {
     return chatPath;
   }
   extractMessage(res: any) {
-    console.log("[Response] gemini-pro response: ", res);
-
     const getTextFromParts = (parts: any[]) => {
       if (!Array.isArray(parts)) return "";
 
@@ -224,7 +220,6 @@ export class GeminiProApi implements LLMApi {
           controller,
           // parseSSE
           (text: string, runTools: ChatMessageTool[]) => {
-            // console.log("parseSSE", text, runTools);
             const chunkJson = JSON.parse(text);
 
             const functionCall = chunkJson?.candidates
@@ -304,7 +299,7 @@ export class GeminiProApi implements LLMApi {
         options.onFinish(message, res);
       }
     } catch (e) {
-      console.log("[Request] failed to make a chat request", e);
+      console.error("[Request] failed to make a chat request");
       options.onError?.(e as Error);
     }
   }

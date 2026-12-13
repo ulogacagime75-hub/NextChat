@@ -105,10 +105,9 @@ export function RealtimeChat({
         //   }
         //   // await clientRef.current.generateResponse();
         // } catch (error) {
-        //   console.error("Set message failed:", error);
         // }
       } catch (error) {
-        console.error("Connection failed:", error);
+        console.error("Connection failed");
         setStatus("Connection failed");
       } finally {
         setIsConnecting(false);
@@ -125,7 +124,7 @@ export function RealtimeChat({
         clientRef.current = null;
         setIsConnected(false);
       } catch (error) {
-        console.error("Disconnect failed:", error);
+        console.error("Disconnect failed");
       }
     }
   };
@@ -143,7 +142,7 @@ export function RealtimeChat({
       }
     } catch (error) {
       if (clientRef.current) {
-        console.error("Response iteration error:", error);
+        console.error("Response iteration error");
       }
     }
   };
@@ -240,7 +239,7 @@ export function RealtimeChat({
         });
         setIsRecording(true);
       } catch (error) {
-        console.error("Failed to start recording:", error);
+        console.error("Failed to start recording");
       }
     } else if (audioHandlerRef.current) {
       try {
@@ -252,7 +251,7 @@ export function RealtimeChat({
         }
         setIsRecording(false);
       } catch (error) {
-        console.error("Failed to stop recording:", error);
+        console.error("Failed to stop recording");
       }
     }
   };
@@ -272,14 +271,14 @@ export function RealtimeChat({
 
     initAudioHandler().catch((error) => {
       setStatus(error);
-      console.error(error);
+      console.error("[realtime-chat/realtime-chat] operation failed");
     });
 
     return () => {
       if (isRecording) {
         toggleRecording();
       }
-      audioHandlerRef.current?.close().catch(console.error);
+      audioHandlerRef.current?.close().catch(() => console.error("[Audio] close failed"));
       disconnect();
     };
   }, []);
@@ -321,7 +320,7 @@ export function RealtimeChat({
     if (isRecording) {
       await toggleRecording();
     }
-    disconnect().catch(console.error);
+    disconnect().catch(() => console.error("[Realtime] disconnect failed"));
   };
 
   return (

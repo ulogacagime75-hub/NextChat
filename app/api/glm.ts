@@ -16,8 +16,6 @@ export async function handle(
   req: NextRequest,
   { params }: { params: { path: string[] } },
 ) {
-  console.log("[GLM Route] params ", params);
-
   if (req.method === "OPTIONS") {
     return NextResponse.json({ body: "OK" }, { status: 200 });
   }
@@ -33,7 +31,7 @@ export async function handle(
     const response = await request(req);
     return response;
   } catch (e) {
-    console.error("[GLM] ", e);
+    console.error("[GLM] operation failed");
     return NextResponse.json(prettyObject(e));
   }
 }
@@ -54,9 +52,6 @@ async function request(req: NextRequest) {
     baseUrl = baseUrl.slice(0, -1);
   }
 
-  console.log("[Proxy] ", path);
-  console.log("[Base Url]", baseUrl);
-
   const timeoutId = setTimeout(
     () => {
       controller.abort();
@@ -65,7 +60,6 @@ async function request(req: NextRequest) {
   );
 
   const fetchUrl = `${baseUrl}${path}`;
-  console.log("[Fetch Url] ", fetchUrl);
   const fetchOptions: RequestInit = {
     headers: {
       "Content-Type": "application/json",
@@ -106,7 +100,7 @@ async function request(req: NextRequest) {
         );
       }
     } catch (e) {
-      console.error(`[GLM] filter`, e);
+      console.error("[GLM] model filter failed");
     }
   }
   try {

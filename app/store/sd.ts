@@ -104,7 +104,6 @@ export const useSdStore = createPersistStore<
             if (resData.finish_reason === "SUCCESS") {
               uploadImage(base64Image2Blob(resData.image, "image/png"))
                 .then((img_data) => {
-                  console.debug("uploadImage success", img_data, self);
                   self.updateDraw({
                     ...data,
                     status: "success",
@@ -112,7 +111,7 @@ export const useSdStore = createPersistStore<
                   });
                 })
                 .catch((e) => {
-                  console.error("uploadImage error", e);
+                  console.error("uploadImage error");
                   self.updateDraw({
                     ...data,
                     status: "error",
@@ -130,7 +129,7 @@ export const useSdStore = createPersistStore<
           })
           .catch((error) => {
             this.updateDraw({ ...data, status: "error", error: error.message });
-            console.error("Error:", error);
+            console.error("[store/sd] operation failed");
             this.getNextId();
           });
       },

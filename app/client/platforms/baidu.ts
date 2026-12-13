@@ -67,8 +67,6 @@ export class ErnieApi implements LLMApi {
       baseUrl = "https://" + baseUrl;
     }
 
-    console.log("[Proxy Endpoint] ", baseUrl, path);
-
     return [baseUrl, path].join("/");
   }
 
@@ -116,8 +114,6 @@ export class ErnieApi implements LLMApi {
       frequency_penalty: modelConfig.frequency_penalty,
       top_p: modelConfig.top_p,
     };
-
-    console.log("[Request] Baidu payload: ", requestPayload);
 
     const controller = new AbortController();
     options.onController?.(controller);
@@ -199,7 +195,6 @@ export class ErnieApi implements LLMApi {
           async onopen(res) {
             clearTimeout(requestTimeoutId);
             const contentType = res.headers.get("content-type");
-            console.log("[Baidu] request response content type: ", contentType);
             responseRes = res;
             if (contentType?.startsWith("text/plain")) {
               responseText = await res.clone().text();
@@ -245,7 +240,7 @@ export class ErnieApi implements LLMApi {
                 remainText += delta;
               }
             } catch (e) {
-              console.error("[Request] parse error", text, msg);
+              console.error("[Request] parse error");
             }
           },
           onclose() {
@@ -266,7 +261,7 @@ export class ErnieApi implements LLMApi {
         options.onFinish(message, res);
       }
     } catch (e) {
-      console.log("[Request] failed to make a chat request", e);
+      console.error("[Request] failed to make a chat request");
       options.onError?.(e as Error);
     }
   }

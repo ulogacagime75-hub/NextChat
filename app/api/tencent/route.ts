@@ -11,8 +11,6 @@ async function handle(
   req: NextRequest,
   { params }: { params: { path: string[] } },
 ) {
-  console.log("[Tencent Route] params ", params);
-
   if (req.method === "OPTIONS") {
     return NextResponse.json({ body: "OK" }, { status: 200 });
   }
@@ -28,7 +26,7 @@ async function handle(
     const response = await request(req);
     return response;
   } catch (e) {
-    console.error("[Tencent] ", e);
+    console.error("[Tencent] operation failed");
     return NextResponse.json(prettyObject(e));
   }
 }
@@ -69,8 +67,6 @@ async function request(req: NextRequest) {
   if (baseUrl.endsWith("/")) {
     baseUrl = baseUrl.slice(0, -1);
   }
-
-  console.log("[Base Url]", baseUrl);
 
   const timeoutId = setTimeout(
     () => {

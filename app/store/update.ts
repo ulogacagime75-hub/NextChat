@@ -127,9 +127,8 @@ export const useUpdateStore = createPersistStore(
               }
             });
         }
-        console.log("[Got Upstream] ", remoteId);
       } catch (error) {
-        console.error("[Fetch Upstream Commit Id]", error);
+        console.error("[Fetch Upstream Commit Id] operation failed");
       }
     },
 
@@ -153,7 +152,7 @@ export const useUpdateStore = createPersistStore(
           }));
         }
       } catch (e) {
-        console.error((e as Error).message);
+        console.error("[store/update] operation failed");
       }
     },
   }),

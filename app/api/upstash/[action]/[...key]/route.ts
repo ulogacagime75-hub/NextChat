@@ -10,7 +10,6 @@ async function handle(
   if (req.method === "OPTIONS") {
     return NextResponse.json({ body: "OK" }, { status: 200 });
   }
-  const [...key] = params.key;
   // only allow to request to *.upstash.io
   if (!endpoint || !new URL(endpoint).hostname.endsWith(".upstash.io")) {
     return NextResponse.json(
@@ -26,7 +25,7 @@ async function handle(
 
   // only allow upstash get and set method
   if (params.action !== "get" && params.action !== "set") {
-    console.log("[Upstash Route] forbidden action ", params.action);
+    console.warn("[Upstash Route] forbidden action");
     return NextResponse.json(
       {
         error: true,
@@ -55,13 +54,10 @@ async function handle(
     duplex: "half",
   };
 
-  console.log("[Upstash Proxy]", targetUrl, fetchOptions);
   const fetchResult = await fetch(targetUrl, fetchOptions);
 
-  console.log("[Any Proxy]", targetUrl, {
-    status: fetchResult.status,
-    statusText: fetchResult.statusText,
-  });
+  if (!fetchResult.ok)
+    console.warn("[Upstash] upstream request failed", fetchResult.status);
 
   return fetchResult;
 }

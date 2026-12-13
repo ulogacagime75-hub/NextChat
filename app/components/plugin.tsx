@@ -76,11 +76,11 @@ export function PluginPage() {
           }
         })
         .catch((e) => {
-          console.error(e);
+          console.error("[components/plugin] operation failed");
           showToast(Locale.Plugin.EditModal.Error);
         });
     } catch (e) {
-      console.error(e);
+      console.error("[components/plugin] operation failed");
       showToast(Locale.Plugin.EditModal.Error);
     }
   }, 100).bind(null, editingPlugin);

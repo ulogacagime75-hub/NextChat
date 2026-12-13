@@ -78,7 +78,7 @@ export class AudioHandler {
 
       this.workletNode.port.postMessage({ command: "START_RECORDING" });
     } catch (error) {
-      console.error("Error starting recording:", error);
+      console.error("Error starting recording");
       throw error;
     }
   }

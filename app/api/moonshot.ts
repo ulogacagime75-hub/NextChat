@@ -16,8 +16,6 @@ export async function handle(
   req: NextRequest,
   { params }: { params: { path: string[] } },
 ) {
-  console.log("[Moonshot Route] params ", params);
-
   if (req.method === "OPTIONS") {
     return NextResponse.json({ body: "OK" }, { status: 200 });
   }
@@ -33,7 +31,7 @@ export async function handle(
     const response = await request(req);
     return response;
   } catch (e) {
-    console.error("[Moonshot] ", e);
+    console.error("[Moonshot] operation failed");
     return NextResponse.json(prettyObject(e));
   }
 }
@@ -53,9 +51,6 @@ async function request(req: NextRequest) {
   if (baseUrl.endsWith("/")) {
     baseUrl = baseUrl.slice(0, -1);
   }
-
-  console.log("[Proxy] ", path);
-  console.log("[Base Url]", baseUrl);
 
   const timeoutId = setTimeout(
     () => {
@@ -105,7 +100,7 @@ async function request(req: NextRequest) {
         );
       }
     } catch (e) {
-      console.error(`[Moonshot] filter`, e);
+      console.error("[Moonshot] model filter failed");
     }
   }
   try {

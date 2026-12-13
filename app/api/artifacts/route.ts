@@ -26,7 +26,7 @@ async function handle(req: NextRequest, res: NextResponse) {
         body["expiration_ttl"] = ttl;
       }
     } catch (e) {
-      console.error(e);
+      console.error("[artifacts/route] operation failed");
     }
     const res = await fetch(`${storeUrl()}/bulk`, {
       headers: {
@@ -37,7 +37,6 @@ async function handle(req: NextRequest, res: NextResponse) {
       body: JSON.stringify([body]),
     });
     const result = await res.json();
-    console.log("save data", result);
     if (result?.success) {
       return NextResponse.json(
         { code: 0, id: hashedCode, result },

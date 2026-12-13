@@ -39,7 +39,7 @@ export function fetch(url: string, options?: RequestInit): Promise<Response> {
       closed = true;
       unlisten && unlisten();
       writer.ready.then(() => {
-        writer.close().catch((e) => console.error(e));
+        writer.close().catch(() => console.error("[Stream] close failed"));
       });
     };
 
@@ -99,7 +99,7 @@ export function fetch(url: string, options?: RequestInit): Promise<Response> {
         return response;
       })
       .catch((e) => {
-        console.error("stream error", e);
+        console.error("stream error");
         // throw e;
         return new Response("", { status: 599 });
       });

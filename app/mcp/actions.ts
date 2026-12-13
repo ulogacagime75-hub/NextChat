@@ -134,11 +134,8 @@ async function initializeSingleClient(
 ) {
   // 如果服务器状态是暂停，则不初始化
   if (serverConfig.status === "paused") {
-    logger.info(`Skipping initialization for paused client [${clientId}]`);
     return;
   }
-
-  logger.info(`Initializing client [${clientId}]...`);
 
   // 先设置初始化状态
   clientsMap.set(clientId, {
@@ -151,11 +148,7 @@ async function initializeSingleClient(
   createClient(clientId, serverConfig)
     .then(async (client) => {
       const tools = await listTools(client);
-      logger.info(
-        `Supported tools for [${clientId}]: ${JSON.stringify(tools, null, 2)}`,
-      );
       clientsMap.set(clientId, { client, tools, errorMsg: null });
-      logger.success(`Client [${clientId}] initialized successfully`);
     })
     .catch((error) => {
       clientsMap.set(clientId, {
@@ -163,7 +156,7 @@ async function initializeSingleClient(
         tools: null,
         errorMsg: error instanceof Error ? error.message : String(error),
       });
-      logger.error(`Failed to initialize client [${clientId}]: ${error}`);
+      logger.error("Failed to initialize client");
     });
 }
 
@@ -185,7 +178,7 @@ export async function initializeMcpSystem(accessCode: string) {
     }
     return config;
   } catch (error) {
-    logger.error(`Failed to initialize MCP system: ${error}`);
+    logger.error("Failed to initialize MCP system");
     throw error;
   }
 }
@@ -222,7 +215,7 @@ export async function addMcpServer(
 
     return newConfig;
   } catch (error) {
-    logger.error(`Failed to add server [${clientId}]: ${error}`);
+    logger.error("Failed to add server");
     throw error;
   }
 }
@@ -259,7 +252,7 @@ export async function pauseMcpServer(clientId: string, accessCode: string) {
 
     return newConfig;
   } catch (error) {
-    logger.error(`Failed to pause server [${clientId}]: ${error}`);
+    logger.error("Failed to pause server");
     throw error;
   }
 }
@@ -278,12 +271,10 @@ export async function resumeMcpServer(
     }
 
     // 先尝试初始化客户端
-    logger.info(`Trying to initialize client [${clientId}]...`);
     try {
       const client = await createClient(clientId, serverConfig);
       const tools = await listTools(client);
       clientsMap.set(clientId, { client, tools, errorMsg: null });
-      logger.success(`Client [${clientId}] initialized successfully`);
 
       // 初始化成功后更新配置
       const newConfig: McpConfigData = {
@@ -313,11 +304,11 @@ export async function resumeMcpServer(
         tools: null,
         errorMsg: error instanceof Error ? error.message : String(error),
       });
-      logger.error(`Failed to initialize client [${clientId}]: ${error}`);
+      logger.error("Failed to initialize client");
       throw error;
     }
   } catch (error) {
-    logger.error(`Failed to resume server [${clientId}]: ${error}`);
+    logger.error("Failed to resume server");
     throw error;
   }
 }
@@ -343,7 +334,7 @@ export async function removeMcpServer(clientId: string, accessCode: string) {
 
     return newConfig;
   } catch (error) {
-    logger.error(`Failed to remove server [${clientId}]: ${error}`);
+    logger.error("Failed to remove server");
     throw error;
   }
 }
@@ -370,7 +361,7 @@ export async function restartAllClients(accessCode: string) {
     }
     return config;
   } catch (error) {
-    logger.error(`Failed to restart clients: ${error}`);
+    logger.error("Failed to restart clients");
     throw error;
   }
 }
@@ -387,10 +378,9 @@ export async function executeMcpAction(
     if (!client?.client) {
       throw new Error(`Client ${clientId} not found`);
     }
-    logger.info(`Executing request for [${clientId}]`);
     return await executeRequest(client.client, request);
   } catch (error) {
-    logger.error(`Failed to execute request for [${clientId}]: ${error}`);
+    logger.error("Failed to execute request");
     throw error;
   }
 }
@@ -404,7 +394,7 @@ export async function getMcpConfigFromFile(
     const configStr = await fs.readFile(CONFIG_PATH, "utf-8");
     return JSON.parse(configStr);
   } catch (error) {
-    logger.error(`Failed to load MCP config, using default config: ${error}`);
+    logger.error("Failed to load MCP config, using default config");
     return DEFAULT_MCP_CONFIG;
   }
 }

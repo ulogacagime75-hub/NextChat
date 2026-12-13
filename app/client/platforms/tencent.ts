@@ -85,7 +85,6 @@ export class HunyuanApi implements LLMApi {
       baseUrl = "https://" + baseUrl;
     }
 
-    console.log("[Proxy Endpoint] ", baseUrl);
     return baseUrl;
   }
 
@@ -120,8 +119,6 @@ export class HunyuanApi implements LLMApi {
       top_p: modelConfig.top_p,
       stream: options.config.stream,
     });
-
-    console.log("[Request] Tencent payload: ", requestPayload);
 
     const shouldStream = !!options.config.stream;
     const controller = new AbortController();
@@ -188,10 +185,6 @@ export class HunyuanApi implements LLMApi {
           async onopen(res) {
             clearTimeout(requestTimeoutId);
             const contentType = res.headers.get("content-type");
-            console.log(
-              "[Tencent] request response content type: ",
-              contentType,
-            );
             responseRes = res;
             if (contentType?.startsWith("text/plain")) {
               responseText = await res.clone().text();
@@ -240,7 +233,7 @@ export class HunyuanApi implements LLMApi {
                 remainText += delta;
               }
             } catch (e) {
-              console.error("[Request] parse error", text, msg);
+              console.error("[Request] parse error");
             }
           },
           onclose() {
@@ -261,7 +254,7 @@ export class HunyuanApi implements LLMApi {
         options.onFinish(message, res);
       }
     } catch (e) {
-      console.log("[Request] failed to make a chat request", e);
+      console.error("[Request] failed to make a chat request");
       options.onError?.(e as Error);
     }
   }

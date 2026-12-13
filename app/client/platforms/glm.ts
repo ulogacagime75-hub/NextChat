@@ -141,7 +141,6 @@ export class ChatGLMApi implements LLMApi {
       baseUrl = "https://" + baseUrl;
     }
 
-    console.log("[Proxy Endpoint] ", baseUrl, path);
     return [baseUrl, path].join("/");
   }
 
@@ -175,8 +174,6 @@ export class ChatGLMApi implements LLMApi {
     const requestPayload = this.createPayload(messages, modelConfig, options);
     const path = this.path(this.getModelPath(modelType));
 
-    console.log(`[Request] glm ${modelType} payload: `, requestPayload);
-
     const controller = new AbortController();
     options.onController?.(controller);
 
@@ -198,7 +195,6 @@ export class ChatGLMApi implements LLMApi {
         clearTimeout(requestTimeoutId);
 
         const resJson = await res.json();
-        console.log(`[Response] glm ${modelType}:`, resJson);
         const message = this.parseResponse(modelType, resJson);
         options.onFinish(message, res);
         return;
@@ -274,7 +270,7 @@ export class ChatGLMApi implements LLMApi {
         options.onFinish(message, res);
       }
     } catch (e) {
-      console.log("[Request] failed to make a chat request", e);
+      console.error("[Request] failed to make a chat request");
       options.onError?.(e as Error);
     }
   }

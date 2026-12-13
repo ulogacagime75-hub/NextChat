@@ -240,7 +240,6 @@ export function Home() {
   useHtmlLang();
 
   useEffect(() => {
-    console.log("[Config] got config from build time", getClientConfig());
     useAccessStore.getState().fetch();
 
     const initMcp = async () => {
@@ -252,7 +251,7 @@ export function Home() {
           console.log("[MCP] initialized");
         }
       } catch (err) {
-        console.error("[MCP] failed to initialize:", err);
+        console.error("[MCP] failed to initialize");
       }
     };
     initMcp();

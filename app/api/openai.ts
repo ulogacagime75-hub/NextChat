@@ -30,8 +30,6 @@ export async function handle(
   req: NextRequest,
   { params }: { params: { path: string[] } },
 ) {
-  console.log("[OpenAI Route] params ", params);
-
   if (req.method === "OPTIONS") {
     return NextResponse.json({ body: "OK" }, { status: 200 });
   }
@@ -39,7 +37,7 @@ export async function handle(
   const subpath = params.path.join("/");
 
   if (!ALLOWED_PATH.has(subpath)) {
-    console.log("[OpenAI Route] forbidden path ", subpath);
+    console.warn("[OpenAI Route] forbidden path");
     return NextResponse.json(
       {
         error: true,
@@ -72,7 +70,7 @@ export async function handle(
 
     return response;
   } catch (e) {
-    console.error("[OpenAI] ", e);
+    console.error("[OpenAI] operation failed");
     return NextResponse.json(prettyObject(e));
   }
 }

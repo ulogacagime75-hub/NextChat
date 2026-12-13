@@ -26,7 +26,7 @@ if (typeof window != "undefined") {
   fetch("/masks.json")
     .then((res) => res.json())
     .catch((error) => {
-      console.error("[Fetch] failed to fetch masks", error);
+      console.error("[Fetch] failed to fetch masks");
       return { cn: [], tw: [], en: [] };
     })
     .then((masks) => {

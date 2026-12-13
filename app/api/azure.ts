@@ -8,8 +8,6 @@ export async function handle(
   req: NextRequest,
   { params }: { params: { path: string[] } },
 ) {
-  console.log("[Azure Route] params ", params);
-
   if (req.method === "OPTIONS") {
     return NextResponse.json({ body: "OK" }, { status: 200 });
   }
@@ -26,7 +24,7 @@ export async function handle(
   try {
     return await requestOpenai(req);
   } catch (e) {
-    console.error("[Azure] ", e);
+    console.error("[Azure] operation failed");
     return NextResponse.json(prettyObject(e));
   }
 }

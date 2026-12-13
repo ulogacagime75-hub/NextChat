@@ -22,8 +22,6 @@ export async function createClient(
   id: string,
   config: ServerConfig,
 ): Promise<Client> {
-  logger.info(`Creating client for ${id}...`);
-
   const transport = new StdioClientTransport({
     command: config.command,
     args: config.args,

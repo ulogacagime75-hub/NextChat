@@ -348,7 +348,7 @@ export function PreviewActions(props: {
         }, 800);
       })
       .catch((e) => {
-        console.error("[Share]", e);
+        console.error("[Share] operation failed");
         showToast(prettyObject(e));
       })
       .finally(() => setLoading(false));
@@ -435,7 +435,7 @@ export function ImagePreviewer(props: {
             refreshPreview();
           });
       } catch (e) {
-        console.error("[Copy Image] ", e);
+        console.error("[Copy Image] operation failed");
         showToast(Locale.Copy.Failed);
       }
     });

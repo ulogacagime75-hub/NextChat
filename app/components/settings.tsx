@@ -541,7 +541,7 @@ function SyncItems() {
                     showToast(Locale.Settings.Sync.Success);
                   } catch (e) {
                     showToast(Locale.Settings.Sync.Fail);
-                    console.error("[Sync]", e);
+                    console.error("[Sync] operation failed");
                   }
                 }}
               />
@@ -600,8 +600,6 @@ export function Settings() {
       setCheckingUpdate(false);
     });
 
-    console.log("[Update] local version ", updateStore.version);
-    console.log("[Update] remote version ", updateStore.remoteVersion);
   }
 
   const accessStore = useAccessStore();

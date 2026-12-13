@@ -389,7 +389,7 @@ export function safeLocalStorage(): {
       storage = null;
     }
   } catch (e) {
-    console.error("localStorage is not available:", e);
+    console.error("localStorage is not available");
     storage = null;
   }
 
@@ -398,9 +398,7 @@ export function safeLocalStorage(): {
       if (storage) {
         return storage.getItem(key);
       } else {
-        console.warn(
-          `Attempted to get item "${key}" from localStorage, but localStorage is not available.`,
-        );
+        console.warn("[Storage] get unavailable");
         return null;
       }
     },
@@ -408,18 +406,14 @@ export function safeLocalStorage(): {
       if (storage) {
         storage.setItem(key, value);
       } else {
-        console.warn(
-          `Attempted to set item "${key}" in localStorage, but localStorage is not available.`,
-        );
+        console.warn("[Storage] set unavailable");
       }
     },
     removeItem(key: string): void {
       if (storage) {
         storage.removeItem(key);
       } else {
-        console.warn(
-          `Attempted to remove item "${key}" from localStorage, but localStorage is not available.`,
-        );
+        console.warn("[Storage] remove unavailable");
       }
     },
     clear(): void {
@@ -458,13 +452,13 @@ export function clientUpdate() {
             showToast(Locale.Settings.Update.Success);
           })
           .catch((e) => {
-            console.error("[Install Update Error]", e);
+            console.error("[Install Update Error] operation failed");
             showToast(Locale.Settings.Update.Failed);
           });
       }
     })
     .catch((e) => {
-      console.error("[Check Update Error]", e);
+      console.error("[Check Update Error] operation failed");
       showToast(Locale.Settings.Update.Failed);
     });
 }

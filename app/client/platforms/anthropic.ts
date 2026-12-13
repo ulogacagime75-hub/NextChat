@@ -79,8 +79,6 @@ export class ClaudeApi implements LLMApi {
   }
 
   extractMessage(res: any) {
-    console.log("[Response] claude response: ", res);
-
     return res?.content?.[0]?.text;
   }
   async chat(options: ChatOptions): Promise<void> {
@@ -220,7 +218,6 @@ export class ClaudeApi implements LLMApi {
         controller,
         // parseSSE
         (text: string, runTools: ChatMessageTool[]) => {
-          // console.log("parseSSE", text, runTools);
           let chunkJson:
             | undefined
             | {
@@ -335,7 +332,7 @@ export class ClaudeApi implements LLMApi {
         const message = this.extractMessage(resJson);
         options.onFinish(message, res);
       } catch (e) {
-        console.error("failed to chat", e);
+        console.error("failed to chat");
         options.onError?.(e as Error);
       }
     }

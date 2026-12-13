@@ -141,7 +141,7 @@ export class MsEdgeTTS {
    * Create a new `MsEdgeTTS` instance.
    *
    * @param agent (optional, **NOT SUPPORTED IN BROWSER**) Use a custom http.Agent implementation like [https-proxy-agent](https://github.com/TooTallNate/proxy-agents) or [socks-proxy-agent](https://github.com/TooTallNate/proxy-agents/tree/main/packages/socks-proxy-agent).
-   * @param enableLogger=false whether to enable the built-in logger. This logs connections inits, disconnects, and incoming data to the console
+   * @param enableLogger=false whether to enable the built-in logger. This logs connections inits, disconnects, and audio chunk sizes to the console
    */
   public constructor(enableLogger: boolean = false) {
     this._enableLogger = enableLogger;
@@ -204,7 +204,7 @@ export class MsEdgeTTS {
         ) {
           this._pushAudioData(buffer, requestId);
         } else {
-          this._log("UNKNOWN MESSAGE", message);
+          this._log("UNKNOWN MESSAGE");
         }
       };
       this._ws!.onclose = () => {

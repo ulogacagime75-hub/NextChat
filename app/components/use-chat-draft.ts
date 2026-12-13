@@ -30,8 +30,10 @@ export function useChatDraft(
       }
     }
     window.addEventListener("pagehide", save);
+    window.addEventListener("nc-save-draft", save);
     return () => {
       window.removeEventListener("pagehide", save);
+      window.removeEventListener("nc-save-draft", save);
       save();
     };
   }, [key, storage]);

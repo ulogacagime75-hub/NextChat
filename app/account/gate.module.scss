@@ -1,0 +1,110 @@
+.screen {
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  display: grid;
+  justify-items: center;
+  align-items: safe center;
+  background: radial-gradient(ellipse at top left, #d4eee7, transparent 60%),
+    #f2f6f5;
+  color: #183d39;
+  font:
+    15px/1.55 system-ui,
+    sans-serif;
+}
+.card {
+  width: min(410px, calc(100vw - 32px));
+  box-sizing: border-box;
+  background: white;
+  padding: clamp(24px, 6vw, 40px);
+  border: 1px solid #d9e6e2;
+  border-radius: 24px;
+  box-shadow: 0 18px 65px #12493d12;
+  h1 {
+    margin: 24px 0 6px;
+    font-size: 25px;
+  }
+  p {
+    margin: 4px 0 16px;
+    color: #4d6c67;
+  }
+  label {
+    display: block;
+    margin: 18px 0 0;
+    font-weight: 550;
+  }
+  input,
+  button {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    border-radius: 11px;
+    font: inherit;
+    font-size: 16px;
+    padding: 12px;
+  }
+  input {
+    margin-top: 6px;
+    background: white;
+    color: #143836;
+    border: 1px solid #bccfc9;
+  }
+  button {
+    background: #12665b;
+    color: white;
+    margin-top: 22px;
+    border: 0;
+    cursor: pointer;
+  }
+  button:disabled {
+    opacity: 0.65;
+  }
+  .link {
+    background: transparent;
+    color: #116256;
+    margin-top: 8px;
+    font-size: 14px;
+  }
+  input:focus-visible,
+  button:focus-visible {
+    outline: 3px solid #82cdc1;
+  }
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 650;
+}
+.brand span {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  background: #12665b;
+  color: white;
+  border-radius: 10px;
+}
+.account {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 0 10px;
+  font-size: 13px;
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  button {
+    flex: none;
+    color: var(--black);
+    background: var(--white);
+    font: 13px system-ui;
+    padding: 8px;
+    border: 1px solid var(--border-in-light);
+    border-radius: 10px;
+    cursor: pointer;
+  }
+}

@@ -1,27 +1,6 @@
-if ('serviceWorker' in navigator) {
-  window.addEventListener('DOMContentLoaded', function () {
-    navigator.serviceWorker.register('/serviceWorker.js').then(function (registration) {
-      console.log('ServiceWorker registration successful');
-      const sw = registration.installing || registration.waiting
-      if (sw) {
-        sw.onstatechange = function() {
-          if (sw.state === 'installed') {
-            // SW installed.  Reload for SW intercept serving SW-enabled page.
-            console.log('ServiceWorker installed reload page');
-            window.location.reload();
-          }
-        }
-      }
-      registration.update().then(res => {
-        console.log('ServiceWorker registration updated');
-      });
-      window._SW_ENABLED = true
-    }, function (err) {
-      console.error('ServiceWorker registration failed');
-    });
-    navigator.serviceWorker.addEventListener('controllerchange', function() {
-      console.log('ServiceWorker controllerchange ');
-      window.location.reload(true);
-    });
-  });
+// New images use NextChat's inline path, encrypted with the session in IndexedDB.
+window._SW_ENABLED = false;
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/serviceWorker.js", {updateViaCache:"none"})
+    .catch(() => console.warn("[Storage] Worker unavailable"));
 }

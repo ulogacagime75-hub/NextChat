@@ -1,3 +1,4 @@
+import { accountStorage as safeLocalStorage } from "@/app/account/vault";
 import cn from "./cn";
 import en from "./en";
 import pt from "./pt";
@@ -19,7 +20,6 @@ import ar from "./ar";
 import bn from "./bn";
 import sk from "./sk";
 import { merge } from "../utils/merge";
-import { safeLocalStorage } from "@/app/utils";
 
 import type { LocaleType } from "./cn";
 export type { LocaleType, PartialLocaleType } from "./cn";

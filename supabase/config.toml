@@ -1,0 +1,12 @@
+project_id = "nextchat-private"
+
+[auth]
+enabled = true
+site_url = "http://localhost:3000"
+enable_signup = false
+enable_anonymous_sign_ins = false
+minimum_password_length = 12
+
+[auth.email]
+enable_signup = false
+enable_confirmations = true

@@ -1,5 +1,6 @@
 import React, { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
+import { AccountControls } from "../account/controls";
 import styles from "./home.module.scss";
 
 import { IconButton } from "./button";
@@ -304,6 +305,7 @@ export function SideBar(props: { className?: string }) {
           />
         )}
       </SideBarHeader>
+      <AccountControls narrow={shouldNarrow} />
       <SideBarBody
         onClick={(e) => {
           if (e.target === e.currentTarget) {

@@ -1,3 +1,4 @@
+import { accountStorage as safeLocalStorage } from "@/app/account/vault";
 import styles from "./auth.module.scss";
 import { IconButton } from "./button";
 import { useState, useEffect } from "react";
@@ -13,7 +14,6 @@ import BotIcon from "../icons/nextchat-bot.svg";
 import { getClientConfig } from "../config/client";
 import { PasswordInput } from "./ui-lib";
 import LeftIcon from "@/app/icons/left.svg";
-import { safeLocalStorage } from "@/app/utils";
 import {
   trackSettingsPageGuideToCPaymentClick,
   trackAuthorizationPageButtonToCPaymentClick,

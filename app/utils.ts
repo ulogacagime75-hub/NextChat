@@ -374,60 +374,6 @@ export function adapter(config: Record<string, unknown>) {
   });
 }
 
-export function safeLocalStorage(): {
-  getItem: (key: string) => string | null;
-  setItem: (key: string, value: string) => void;
-  removeItem: (key: string) => void;
-  clear: () => void;
-} {
-  let storage: Storage | null;
-
-  try {
-    if (typeof window !== "undefined" && window.localStorage) {
-      storage = window.localStorage;
-    } else {
-      storage = null;
-    }
-  } catch (e) {
-    console.error("localStorage is not available");
-    storage = null;
-  }
-
-  return {
-    getItem(key: string): string | null {
-      if (storage) {
-        return storage.getItem(key);
-      } else {
-        console.warn("[Storage] get unavailable");
-        return null;
-      }
-    },
-    setItem(key: string, value: string): void {
-      if (storage) {
-        storage.setItem(key, value);
-      } else {
-        console.warn("[Storage] set unavailable");
-      }
-    },
-    removeItem(key: string): void {
-      if (storage) {
-        storage.removeItem(key);
-      } else {
-        console.warn("[Storage] remove unavailable");
-      }
-    },
-    clear(): void {
-      if (storage) {
-        storage.clear();
-      } else {
-        console.warn(
-          "Attempted to clear localStorage, but localStorage is not available.",
-        );
-      }
-    },
-  };
-}
-
 export function getOperationId(operation: {
   operationId?: string;
   method: string;

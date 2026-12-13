@@ -5,10 +5,6 @@ import { IconButton } from "./button";
 import GithubIcon from "../icons/github.svg";
 import ResetIcon from "../icons/reload.svg";
 import { ISSUE_URL } from "../constant";
-import Locale from "../locales";
-import { showConfirm } from "./ui-lib";
-import { useSyncStore } from "../store/sync";
-import { useChatStore } from "../store/chat";
 
 interface IErrorBoundaryState {
   hasError: boolean;
@@ -25,14 +21,6 @@ export class ErrorBoundary extends React.Component<any, IErrorBoundaryState> {
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     // Update state with error details
     this.setState({ hasError: true, error, info });
-  }
-
-  clearAndSaveData() {
-    try {
-      useSyncStore.getState().export();
-    } finally {
-      useChatStore.getState().clearAllData();
-    }
   }
 
   render() {
@@ -56,12 +44,8 @@ export class ErrorBoundary extends React.Component<any, IErrorBoundaryState> {
             </a>
             <IconButton
               icon={<ResetIcon />}
-              text="Clear All Data"
-              onClick={async () => {
-                if (await showConfirm(Locale.Settings.Danger.Reset.Confirm)) {
-                  this.clearAndSaveData();
-                }
-              }}
+              text="Reload"
+              onClick={() => location.reload()}
               bordered
             />
           </div>

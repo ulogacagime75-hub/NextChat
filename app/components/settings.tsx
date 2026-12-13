@@ -1,3 +1,4 @@
+import { privateRecords } from "../account/vault";
 import { useState, useEffect, useMemo } from "react";
 
 import styles from "./settings.module.scss";
@@ -487,6 +488,12 @@ function SyncConfigModal(props: { onClose?: () => void }) {
 }
 
 function SyncItems() {
+  // The old sync/import dialog transfers the complete, unscoped application state.
+  if (privateRecords()) return null;
+  return <LegacySyncItems />;
+}
+
+function LegacySyncItems() {
   const syncStore = useSyncStore();
   const chatStore = useChatStore();
   const promptStore = usePromptStore();

@@ -1,3 +1,4 @@
+import { accountStorage as safeLocalStorage } from "@/app/account/vault";
 import { messageWindow } from "../utils/message-window";
 import { useChatDraft } from "./use-chat-draft";
 import { useDebouncedCallback } from "use-debounce";
@@ -71,7 +72,6 @@ import {
   getMessageTextContent,
   isDalle3,
   isVisionModel,
-  safeLocalStorage,
   getModelSizes,
   supportsCustomSize,
   useMobileScreen,

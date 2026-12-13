@@ -1,0 +1,140 @@
+import { xchacha20poly1305 } from "@noble/ciphers/chacha";
+import { hexToBytes } from "@noble/ciphers/utils";
+import { createStore, get, set, del, clear } from "idb-keyval";
+
+export const LOCK_EVENT = "nc-vault-error";
+export const CHANGE_KEY = "nc:account-change:v1";
+export type Identity = { id: string; email: string; vault: string };
+
+function createVault(identity: Identity) {
+  if (
+    !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(identity.id) ||
+    !/^[\da-f]{64}$/i.test(identity.vault)
+  )
+    throw Error("Invalid identity");
+  const prefix = "nc:v1:" + identity.id + ":";
+  const key = hexToBytes(identity.vault);
+  const db = createStore(prefix + "data", "private");
+  const encoder = new TextEncoder();
+  let locked = false;
+  function fail(): never {
+    if (!locked) {
+      close();
+      window.dispatchEvent(new Event(LOCK_EVENT));
+    }
+    throw new Error("Private storage unavailable");
+  }
+  function close() {
+    locked = true;
+    key.fill(0);
+  }
+  function seal(name: string, text: string) {
+    if (locked) throw Error("Locked");
+    const nonce = crypto.getRandomValues(new Uint8Array(24));
+    const bytes = xchacha20poly1305(
+      key,
+      nonce,
+      encoder.encode(prefix + name),
+    ).encrypt(encoder.encode(text));
+    const result = new Uint8Array(nonce.length + bytes.length);
+    result.set(nonce);
+    result.set(bytes, nonce.length);
+    return result;
+  }
+  function open(name: string, data: Uint8Array) {
+    if (locked) throw Error("Locked");
+    const decrypted = xchacha20poly1305(
+      key,
+      data.subarray(0, 24),
+      encoder.encode(prefix + name),
+    ).decrypt(data.subarray(24));
+    return new TextDecoder().decode(decrypted);
+  }
+  const local = {
+    getItem(name: string) {
+      if (locked) return null;
+      try {
+        const data = window.localStorage.getItem(prefix + name);
+        return data === null
+          ? null
+          : open(
+              "local:" + name,
+              Uint8Array.from(atob(data), (c) => c.charCodeAt(0)),
+            );
+      } catch {
+        return fail();
+      }
+    },
+    setItem(name: string, value: string) {
+      if (locked) return;
+      try {
+        const bytes = seal("local:" + name, value);
+        let str = "";
+        for (let i = 0; i < bytes.length; i += 8192)
+          str += String.fromCharCode(...bytes.subarray(i, i + 8192));
+        window.localStorage.setItem(prefix + name, btoa(str));
+      } catch {
+        fail();
+      }
+    },
+    removeItem(name: string) {
+      if (!locked) window.localStorage.removeItem(prefix + name);
+    },
+    clear() {
+      if (locked) return;
+      for (const name of Object.keys(window.localStorage))
+        if (name.startsWith(prefix)) window.localStorage.removeItem(name);
+    },
+  };
+  const records = {
+    async read(name: string) {
+      if (locked) return null;
+      try {
+        const value = await get<Uint8Array>(name, db);
+        if (locked || value === undefined) return null;
+        return open("db:" + name, value);
+      } catch {
+        return fail();
+      }
+    },
+    async write(name: string, value: string) {
+      if (locked) return;
+      try {
+        await set(name, seal("db:" + name, value), db);
+      } catch {
+        fail();
+      }
+    },
+    async remove(name: string) {
+      if (!locked) await del(name, db);
+    },
+    async clear() {
+      if (!locked) await clear(db);
+    },
+  };
+  return { local, records, close };
+}
+
+// A document can open exactly one vault. Switching always creates a new document.
+// Previously captured handlers can only see their original, now locked, vault.
+let current: ReturnType<typeof createVault> | undefined;
+export function unlock(identity: Identity) {
+  if (current) throw Error("Reload to switch accounts");
+  current = createVault(identity);
+}
+export function lock() {
+  current?.close();
+}
+export function privateRecords() {
+  return current?.records;
+}
+export function accountStorage() {
+  return (
+    current?.local ?? {
+      getItem: (_name: string): string | null => null,
+      setItem: (_name: string, _value: string) => {},
+      removeItem: (_name: string) => {},
+      clear: () => {},
+    }
+  );
+}

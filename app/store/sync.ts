@@ -1,3 +1,4 @@
+import { privateRecords } from "../account/vault";
 import { getClientConfig } from "../config/client";
 import { ApiPath, STORAGE_KEY, StoreKey } from "../constant";
 import { createPersistStore } from "../utils/store";
@@ -47,6 +48,7 @@ export const useSyncStore = createPersistStore(
   DEFAULT_SYNC_STATE,
   (set, get) => ({
     cloudSync() {
+      if (privateRecords()) return false;
       const config = get()[get().provider];
       return Object.values(config).every((c) => c.toString().length > 0);
     },
@@ -56,6 +58,7 @@ export const useSyncStore = createPersistStore(
     },
 
     export() {
+      if (privateRecords()) return;
       const state = getLocalAppState();
       const datePart = isApp
         ? `${new Date().toLocaleDateString().replace(/\//g, "_")} ${new Date()
@@ -68,6 +71,7 @@ export const useSyncStore = createPersistStore(
     },
 
     async import() {
+      if (privateRecords()) return;
       const rawContent = await readFromFile();
 
       try {
@@ -89,6 +93,7 @@ export const useSyncStore = createPersistStore(
     },
 
     async sync() {
+      if (privateRecords()) throw Error("Legacy sync disabled for private accounts");
       const localState = getLocalAppState();
       const provider = get().provider;
       const config = get()[provider];

@@ -1,7 +1,7 @@
+import { accountStorage as safeLocalStorage } from "@/app/account/vault";
 import {
   getMessageTextContent,
   isDalle3,
-  safeLocalStorage,
   trimTopic,
 } from "../utils";
 

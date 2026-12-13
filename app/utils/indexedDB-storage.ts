@@ -1,47 +1,19 @@
-import { StateStorage } from "zustand/middleware";
-import { get, set, del, clear } from "idb-keyval";
-import { safeLocalStorage } from "@/app/utils";
+import type { StateStorage } from "zustand/middleware";
+import { privateRecords } from "../account/vault";
 
-const localStorage = safeLocalStorage();
-
-class IndexedDBStorage implements StateStorage {
-  public async getItem(name: string): Promise<string | null> {
-    try {
-      const value = (await get(name)) || localStorage.getItem(name);
-      return value;
-    } catch (error) {
-      return localStorage.getItem(name);
-    }
-  }
-
-  public async setItem(name: string, value: string): Promise<void> {
-    try {
-      const _value = JSON.parse(value);
-      if (!_value?.state?._hasHydrated) {
-        console.warn("[Storage] skipped write before hydration");
-        return;
-      }
-      await set(name, value);
-    } catch (error) {
-      localStorage.setItem(name, value);
-    }
-  }
-
-  public async removeItem(name: string): Promise<void> {
-    try {
-      await del(name);
-    } catch (error) {
-      localStorage.removeItem(name);
-    }
-  }
-
-  public async clear(): Promise<void> {
-    try {
-      await clear();
-    } catch (error) {
-      localStorage.clear();
-    }
-  }
-}
-
-export const indexedDBStorage = new IndexedDBStorage();
+// Deliberately no fallback to legacy IndexedDB or localStorage.
+export const indexedDBStorage = {
+  async getItem(name: string) {
+    return (await privateRecords()?.read("store:" + name)) ?? null;
+  },
+  async setItem(name: string, value: string) {
+    if (!JSON.parse(value)?.state?._hasHydrated) return;
+    await privateRecords()?.write("store:" + name, value);
+  },
+  async removeItem(name: string) {
+    await privateRecords()?.remove("store:" + name);
+  },
+  async clear() {
+    await privateRecords()?.clear();
+  },
+} satisfies StateStorage & { clear(): Promise<void> };

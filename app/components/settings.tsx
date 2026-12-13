@@ -633,11 +633,8 @@ export function Settings() {
     });
   }
 
-  const enabledAccessControl = useMemo(
-    () => accessStore.enabledAccessControl(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
+  const clientConfig = useMemo(() => getClientConfig(), []);
+  const enabledAccessControl = accessStore.needCode;
 
   const promptStore = usePromptStore();
   const builtinCount = SearchService.count.builtin;
@@ -671,7 +668,6 @@ export function Settings() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const clientConfig = useMemo(() => getClientConfig(), []);
   const showAccessCode = enabledAccessControl && !clientConfig?.isApp;
 
   const accessCodeComponent = showAccessCode && (

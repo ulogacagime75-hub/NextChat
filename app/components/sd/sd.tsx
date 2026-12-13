@@ -6,7 +6,7 @@ import { IconButton } from "@/app/components/button";
 import ReturnIcon from "@/app/icons/return.svg";
 import Locale from "@/app/locales";
 import { Path } from "@/app/constant";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useRef } from "react";
 import {
   copyToClipboard,
   getMessageTextContent,
@@ -96,12 +96,8 @@ export function Sd() {
   const config = useAppConfig();
   const scrollRef = useRef<HTMLDivElement>(null);
   const sdStore = useSdStore();
-  const [sdImages, setSdImages] = useState(sdStore.draw);
+  const sdImages = sdStore.draw;
   const isSd = location.pathname === Path.Sd;
-
-  useEffect(() => {
-    setSdImages(sdStore.draw);
-  }, [sdStore.currentId]);
 
   return (
     <>
@@ -314,9 +310,11 @@ export function Sd() {
                                 ) {
                                   // remove img_data + remove item in list
                                   removeImage(item.img_data).finally(() => {
-                                    sdStore.draw = sdImages.filter(
-                                      (i: any) => i.id !== item.id,
-                                    );
+                                    useSdStore.setState((state) => ({
+                                      draw: state.draw.filter(
+                                        (i) => i.id !== item.id,
+                                      ),
+                                    }));
                                     sdStore.getNextId();
                                   });
                                 }

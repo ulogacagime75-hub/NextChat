@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useDeferredValue, useMemo } from "react";
 import { ErrorBoundary } from "./error";
 import styles from "./mask.module.scss";
 import { useNavigate } from "react-router-dom";
@@ -11,7 +11,7 @@ import { Path } from "../constant";
 import { useChatStore } from "../store";
 
 type Item = {
-  id: number;
+  id: string;
   name: string;
   content: string;
 };
@@ -20,23 +20,19 @@ export function SearchChatPage() {
 
   const chatStore = useChatStore();
 
-  const sessions = chatStore.sessions;
-  const selectSession = chatStore.selectSession;
-
-  const [searchResults, setSearchResults] = useState<Item[]>([]);
-
-  const previousValueRef = useRef<string>("");
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const doSearch = useCallback((text: string) => {
+  const [query, setQuery] = useState("");
+  const text = useDeferredValue(query);
+  const searchResults = useMemo(() => {
+    if (!text) return [];
     const lowerCaseText = text.toLowerCase();
     const results: Item[] = [];
 
-    sessions.forEach((session, index) => {
+    chatStore.sessions.forEach((session) => {
       const fullTextContents: string[] = [];
 
       session.messages.forEach((message) => {
-        const content = message.content as string;
-        if (!content.toLowerCase || content === "") return;
+        const content = message.content;
+        if (typeof content !== "string" || content === "") return;
         const lowerCaseContent = content.toLowerCase();
 
         // full text search
@@ -54,7 +50,7 @@ export function SearchChatPage() {
 
       if (fullTextContents.length > 0) {
         results.push({
-          id: index,
+          id: session.id,
           name: session.topic,
           content: fullTextContents.join("... "), // concat content with...
         });
@@ -65,25 +61,7 @@ export function SearchChatPage() {
     results.sort((a, b) => b.content.length - a.content.length);
 
     return results;
-  }, []);
-
-  useEffect(() => {
-    const intervalId = setInterval(() => {
-      if (searchInputRef.current) {
-        const currentValue = searchInputRef.current.value;
-        if (currentValue !== previousValueRef.current) {
-          if (currentValue.length > 0) {
-            const result = doSearch(currentValue);
-            setSearchResults(result);
-          }
-          previousValueRef.current = currentValue;
-        }
-      }
-    }, 1000);
-
-    // Cleanup the interval on component unmount
-    return () => clearInterval(intervalId);
-  }, [doSearch]);
+  }, [chatStore, text]);
 
   return (
     <ErrorBoundary>
@@ -118,17 +96,8 @@ export function SearchChatPage() {
               className={styles["search-bar"]}
               placeholder={Locale.SearchChat.Page.Search}
               autoFocus
-              ref={searchInputRef}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  const searchText = e.currentTarget.value;
-                  if (searchText.length > 0) {
-                    const result = doSearch(searchText);
-                    setSearchResults(result);
-                  }
-                }
-              }}
+              value={query}
+              onChange={(e) => setQuery(e.currentTarget.value)}
             />
           </div>
 
@@ -138,8 +107,13 @@ export function SearchChatPage() {
                 className={styles["mask-item"]}
                 key={item.id}
                 onClick={() => {
+                  const store = useChatStore.getState();
+                  const index = store.sessions.findIndex(
+                    (s) => s.id === item.id,
+                  );
+                  if (index < 0) return;
+                  store.selectSession(index);
                   navigate(Path.Chat);
-                  selectSession(item.id);
                 }}
                 style={{ cursor: "pointer" }}
               >

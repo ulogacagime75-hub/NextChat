@@ -1,3 +1,5 @@
+import { messageWindow } from "../utils/message-window";
+import { useChatDraft } from "./use-chat-draft";
 import { useDebouncedCallback } from "use-debounce";
 import React, {
   Fragment,
@@ -453,7 +455,7 @@ export function ChatAction(props: {
 
 function useScrollToBottom(
   scrollRef: RefObject<HTMLDivElement | null>,
-  detach: boolean = false,
+  isTyping: boolean,
   messages: ChatMessage[],
 ) {
   // for auto-scroll
@@ -462,27 +464,28 @@ function useScrollToBottom(
     const dom = scrollRef.current;
     if (dom) {
       requestAnimationFrame(() => {
+        if (scrollRef.current !== dom) return;
         setAutoScroll(true);
         dom.scrollTo(0, dom.scrollHeight);
       });
     }
   }, [scrollRef]);
 
-  // auto scroll
-  useEffect(() => {
-    if (autoScroll && !detach) {
-      scrollDomToBottom();
-    }
-  });
-
-  // auto scroll when messages length changes
+  // Measure the committed layout, never the previous render's DOM.
   const lastMessagesLength = useRef(messages.length);
   useEffect(() => {
-    if (messages.length > lastMessagesLength.current && !detach) {
-      scrollDomToBottom();
-    }
+    const grew = messages.length > lastMessagesLength.current;
     lastMessagesLength.current = messages.length;
-  }, [messages.length, detach, scrollDomToBottom]);
+    const dom = scrollRef.current;
+    if (!dom || (!autoScroll && !grew)) return;
+    const atBottom =
+      Math.abs(dom.scrollHeight - dom.scrollTop - dom.clientHeight) <= 1;
+    const last = dom.lastElementChild;
+    const nearTop =
+      last &&
+      last.getBoundingClientRect().top - dom.getBoundingClientRect().top < 100;
+    if (isTyping || (!atBottom && !nearTop)) scrollDomToBottom();
+  });
 
   return {
     scrollRef,
@@ -555,7 +558,8 @@ export function ChatActions(props: {
   }, [models, currentModel, currentProviderName]);
   const [showModelSelector, setShowModelSelector] = useState(false);
   const [showPluginSelector, setShowPluginSelector] = useState(false);
-  const [showUploadImage, setShowUploadImage] = useState(false);
+  const showUploadImage = isVisionModel(currentModel);
+  const { setAttachImages, setUploading } = props;
 
   const [showSizeSelector, setShowSizeSelector] = useState(false);
   const [showQualitySelector, setShowQualitySelector] = useState(false);
@@ -571,13 +575,13 @@ export function ChatActions(props: {
   const isMobileScreen = useMobileScreen();
 
   useEffect(() => {
-    const show = isVisionModel(currentModel);
-    setShowUploadImage(show);
-    if (!show) {
-      props.setAttachImages([]);
-      props.setUploading(false);
+    if (!showUploadImage) {
+      setAttachImages([]);
+      setUploading(false);
     }
+  }, [showUploadImage, setAttachImages, setUploading]);
 
+  useEffect(() => {
     // if current model is not available
     // switch to first available model
     const isUnavailableModel = !models.some((m) => m.name === currentModel);
@@ -999,34 +1003,16 @@ function ChatView() {
   const [showExport, setShowExport] = useState(false);
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const [userInput, setUserInput] = useState("");
+  const [userInput, setUserInput] = useChatDraft(
+    UNFINISHED_INPUT(session.id),
+    localStorage,
+  );
   const [isLoading, setIsLoading] = useState(false);
   const { submitKey, shouldSubmit } = useSubmitHandler();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const isScrolledToBottom = scrollRef?.current
-    ? Math.abs(
-        scrollRef.current.scrollHeight -
-          (scrollRef.current.scrollTop + scrollRef.current.clientHeight),
-      ) <= 1
-    : false;
-  const isAttachWithTop = useMemo(() => {
-    const lastMessage = scrollRef.current?.lastElementChild as HTMLElement;
-    // if scrolllRef is not ready or no message, return false
-    if (!scrollRef?.current || !lastMessage) return false;
-    const topDistance =
-      lastMessage!.getBoundingClientRect().top -
-      scrollRef.current.getBoundingClientRect().top;
-    // leave some space for user question
-    return topDistance < 100;
-  }, [scrollRef?.current?.scrollHeight]);
-
-  const isTyping = userInput !== "";
-
-  // if user is typing, should auto scroll to bottom
-  // if user is not typing, should auto scroll to bottom only if already at bottom
   const { setAutoScroll, scrollDomToBottom } = useScrollToBottom(
     scrollRef,
-    (isScrolledToBottom || isAttachWithTop) && !isTyping,
+    userInput !== "",
     session.messages,
   );
   const [hitBottom, setHitBottom] = useState(true);
@@ -1271,9 +1257,9 @@ function ChatView() {
   };
 
   const onPinMessage = (message: ChatMessage) => {
-    chatStore.updateTargetSession(session, (session) =>
-      session.mask.context.push(message),
-    );
+    chatStore.updateTargetSession(session, (session) => {
+      session.mask.context = [...session.mask.context, message];
+    });
 
     showToast(Locale.Chat.Actions.PinToastContent, {
       text: Locale.Chat.Actions.PinToastAction,
@@ -1330,76 +1316,57 @@ function ChatView() {
     }
   }
 
-  const context: RenderMessage[] = useMemo(() => {
-    return session.mask.hideContext ? [] : session.mask.context.slice();
-  }, [session.mask.context, session.mask.hideContext]);
-
-  if (
-    context.length === 0 &&
-    session.messages.at(0)?.content !== BOT_HELLO.content
-  ) {
-    const copiedHello = Object.assign({}, BOT_HELLO);
-    if (!accessStore.isAuthorized()) {
-      copiedHello.content = Locale.Error.Unauthorized;
-    }
-    context.push(copiedHello);
-  }
+  const { hideContext, context: maskContext } = session.mask;
+  const hasGreeting = session.messages.at(0)?.content === BOT_HELLO.content;
+  const authorized = accessStore.isAuthorized();
+  const context = useMemo<RenderMessage[]>(() => {
+    if (!hideContext && maskContext.length) return maskContext.slice();
+    if (hasGreeting) return [];
+    return [
+      {
+        ...BOT_HELLO,
+        content: authorized ? BOT_HELLO.content : Locale.Error.Unauthorized,
+      },
+    ];
+  }, [hideContext, maskContext, hasGreeting, authorized]);
 
   // preview messages
-  const renderMessages = useMemo(() => {
-    return context
-      .concat(session.messages as RenderMessage[])
-      .concat(
-        isLoading
-          ? [
-              {
-                ...createMessage({
-                  role: "assistant",
-                  content: "……",
-                }),
-                preview: true,
-              },
-            ]
-          : [],
-      )
-      .concat(
-        userInput.length > 0 && config.sendPreviewBubble
-          ? [
-              {
-                ...createMessage({
-                  role: "user",
-                  content: userInput,
-                }),
-                preview: true,
-              },
-            ]
-          : [],
-      );
-  }, [
-    config.sendPreviewBubble,
-    context,
-    isLoading,
-    session.messages,
-    userInput,
-  ]);
+  const preview = useMemo<RenderMessage[]>(() => {
+    const items: RenderMessage[] = [];
+    if (isLoading) {
+      items.push({
+        ...createMessage({ role: "assistant", content: "……" }),
+        preview: true,
+      });
+    }
+    if (userInput && config.sendPreviewBubble) {
+      items.push({
+        ...createMessage({ role: "user", content: userInput }),
+        preview: true,
+      });
+    }
+    return items;
+  }, [config.sendPreviewBubble, isLoading, userInput]);
 
-  const [msgRenderIndex, _setMsgRenderIndex] = useState(
-    Math.max(0, renderMessages.length - CHAT_PAGE_SIZE),
+  const totalMessages =
+    context.length + session.messages.length + preview.length;
+  const [startIndex, setStartIndex] = useState(
+    Math.max(0, totalMessages - CHAT_PAGE_SIZE),
   );
-
-  function setMsgRenderIndex(newIndex: number) {
-    newIndex = Math.min(renderMessages.length - CHAT_PAGE_SIZE, newIndex);
-    newIndex = Math.max(0, newIndex);
-    _setMsgRenderIndex(newIndex);
+  // Clamp immediately if a sync or deletion shortens the active conversation.
+  const msgRenderIndex = Math.min(
+    startIndex,
+    Math.max(0, totalMessages - CHAT_PAGE_SIZE),
+  );
+  function setMsgRenderIndex(index: number) {
+    setStartIndex(Math.max(0, Math.min(totalMessages - CHAT_PAGE_SIZE, index)));
   }
 
-  const messages = useMemo(() => {
-    const endRenderIndex = Math.min(
-      msgRenderIndex + 3 * CHAT_PAGE_SIZE,
-      renderMessages.length,
-    );
-    return renderMessages.slice(msgRenderIndex, endRenderIndex);
-  }, [msgRenderIndex, renderMessages]);
+  const messages = messageWindow<RenderMessage>(
+    [context, session.messages, preview],
+    msgRenderIndex,
+    3 * CHAT_PAGE_SIZE,
+  );
 
   const onChatBodyScroll = (e: HTMLElement) => {
     const bottomHeight = e.scrollTop + e.clientHeight;
@@ -1424,7 +1391,7 @@ function ChatView() {
   };
 
   function scrollToBottom() {
-    setMsgRenderIndex(renderMessages.length - CHAT_PAGE_SIZE);
+    setMsgRenderIndex(totalMessages - CHAT_PAGE_SIZE);
     scrollDomToBottom();
   }
 
@@ -1489,109 +1456,49 @@ function ChatView() {
   // edit / insert message modal
   const [isEditingMessage, setIsEditingMessage] = useState(false);
 
-  // remember unfinished input
-  useEffect(() => {
-    // try to load from local storage
-    const key = UNFINISHED_INPUT(session.id);
-    const mayBeUnfinishedInput = localStorage.getItem(key);
-    if (mayBeUnfinishedInput && userInput.length === 0) {
-      setUserInput(mayBeUnfinishedInput);
-      localStorage.removeItem(key);
-    }
-
-    const dom = inputRef.current;
-    return () => {
-      localStorage.setItem(key, dom?.value ?? "");
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const handlePaste = useCallback(
-    async (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-      const currentModel = chatStore.currentSession().mask.modelConfig.model;
-      if (!isVisionModel(currentModel)) {
-        return;
+  async function addImages(files: File[]) {
+    const batch = files.slice(0, 3 - attachImages.length);
+    if (!batch.length || uploading) return;
+    setUploading(true);
+    try {
+      const results = await Promise.allSettled(
+        batch.map((file) => uploadImageRemote(file)),
+      );
+      const images = results.flatMap((result) =>
+        result.status === "fulfilled" ? [result.value] : [],
+      );
+      if (images.length < batch.length)
+        console.error("[Chat] image upload failed");
+      const current = useChatStore.getState().currentSession();
+      if (
+        current.id === session.id &&
+        isVisionModel(current.mask.modelConfig.model)
+      ) {
+        setAttachImages((prev) => [...prev, ...images].slice(0, 3));
       }
-      const items = (event.clipboardData || window.clipboardData).items;
-      for (const item of items) {
-        if (item.kind === "file" && item.type.startsWith("image/")) {
-          event.preventDefault();
-          const file = item.getAsFile();
-          if (file) {
-            const images: string[] = [];
-            images.push(...attachImages);
-            images.push(
-              ...(await new Promise<string[]>((res, rej) => {
-                setUploading(true);
-                const imagesData: string[] = [];
-                uploadImageRemote(file)
-                  .then((dataUrl) => {
-                    imagesData.push(dataUrl);
-                    setUploading(false);
-                    res(imagesData);
-                  })
-                  .catch((e) => {
-                    setUploading(false);
-                    rej(e);
-                  });
-              })),
-            );
-            const imagesLength = images.length;
-
-            if (imagesLength > 3) {
-              images.splice(3, imagesLength - 3);
-            }
-            setAttachImages(images);
-          }
-        }
-      }
-    },
-    [attachImages, chatStore],
-  );
-
-  async function uploadImage() {
-    const images: string[] = [];
-    images.push(...attachImages);
-
-    images.push(
-      ...(await new Promise<string[]>((res, rej) => {
-        const fileInput = document.createElement("input");
-        fileInput.type = "file";
-        fileInput.accept =
-          "image/png, image/jpeg, image/webp, image/heic, image/heif";
-        fileInput.multiple = true;
-        fileInput.onchange = (event: any) => {
-          setUploading(true);
-          const files = event.target.files;
-          const imagesData: string[] = [];
-          for (let i = 0; i < files.length; i++) {
-            const file = event.target.files[i];
-            uploadImageRemote(file)
-              .then((dataUrl) => {
-                imagesData.push(dataUrl);
-                if (
-                  imagesData.length === 3 ||
-                  imagesData.length === files.length
-                ) {
-                  setUploading(false);
-                  res(imagesData);
-                }
-              })
-              .catch((e) => {
-                setUploading(false);
-                rej(e);
-              });
-          }
-        };
-        fileInput.click();
-      })),
-    );
-
-    const imagesLength = images.length;
-    if (imagesLength > 3) {
-      images.splice(3, imagesLength - 3);
+    } finally {
+      setUploading(false);
     }
-    setAttachImages(images);
+  }
+
+  function handlePaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    if (!isVisionModel(session.mask.modelConfig.model)) return;
+    const files = Array.from(event.clipboardData.items)
+      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => file !== null);
+    if (!files.length) return;
+    event.preventDefault();
+    void addImages(files);
+  }
+
+  function uploadImage() {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/png, image/jpeg, image/webp, image/heic, image/heif";
+    input.multiple = true;
+    input.onchange = () => void addImages(Array.from(input.files ?? []));
+    input.click();
   }
 
   // 快捷键 shortcut keys
@@ -1782,9 +1689,9 @@ function ChatView() {
                 // .filter((m) => !m.isMcpResponse)
                 .map((message, i) => {
                   const isUser = message.role === "user";
-                  const isContext = i < context.length;
+                  const isContext = msgRenderIndex + i < context.length;
                   const showActions =
-                    i > 0 &&
+                    msgRenderIndex + i > 0 &&
                     !(message.preview || message.content.length === 0) &&
                     !isContext;
                   const showTyping = message.preview || message.streaming;

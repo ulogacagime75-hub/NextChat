@@ -39,10 +39,10 @@ describe("private sync diagnostics", () => {
       try {
         const result = isUpstash
           ? await POST(request, {
-              params: { action: "set", key: ["fixture-key"] },
+              params: Promise.resolve({ action: "set", key: ["fixture-key"] }),
             })
           : await PUT(request, {
-              params: { path: [STORAGE_KEY, "backup.json"] },
+              params: Promise.resolve({ path: [STORAGE_KEY, "backup.json"] }),
             });
         expect(result).toBe(upstream);
         expect(mockFetch).toHaveBeenCalledTimes(1);

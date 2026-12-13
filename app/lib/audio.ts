@@ -1,7 +1,7 @@
 export class AudioHandler {
   private context: AudioContext;
   private mergeNode: ChannelMergerNode;
-  private analyserData: Uint8Array;
+  private analyserData: Uint8Array<ArrayBuffer>;
   public analyser: AnalyserNode;
   private workletNode: AudioWorkletNode | null = null;
   private stream: MediaStream | null = null;
@@ -148,7 +148,7 @@ export class AudioHandler {
       this.nextPlayTime = this.context.currentTime;
     }
   }
-  _saveData(data: Int16Array, bytesPerSample = 16): Blob {
+  _saveData(data: Int16Array<ArrayBuffer>, bytesPerSample = 16): Blob {
     const headerLength = 44;
     const numberOfChannels = 1;
     const byteLength = data.buffer.byteLength;

@@ -344,12 +344,12 @@ export function PluginPage() {
                   >
                     <pre>
                       <code
-                        contentEditable={true}
-                        dangerouslySetInnerHTML={{
-                          __html: editingPlugin.content,
-                        }}
+                        contentEditable="plaintext-only"
+                        suppressContentEditableWarning
                         onBlur={onChangePlugin}
-                      ></code>
+                      >
+                        {editingPlugin.content}
+                      </code>
                     </pre>
                   </div>
                 }

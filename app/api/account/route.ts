@@ -1,3 +1,5 @@
+import { testHost } from "../../account/site";
+import { checkIsolation } from "../../account/isolation-check";
 import { NextRequest, NextResponse } from "next/server";
 import { settings, derive, type Config } from "../../account/server";
 
@@ -58,7 +60,14 @@ async function call<T>(
     if ([400, 401, 403, 422].includes(res.status)) throw new Denied();
     throw new Error("Auth unavailable");
   }
-  return res.status === 204 ? (undefined as T) : await res.json();
+  if (
+    res.status === 204 ||
+    path.startsWith("/auth/v1/logout") ||
+    path === "/auth/v1/recover" ||
+    method === "PUT"
+  )
+    return undefined as T;
+  return await res.json();
 }
 async function member(cfg: Config, access: string) {
   const user = await call<User>(cfg, "/auth/v1/user", "GET", access);
@@ -78,13 +87,12 @@ async function member(cfg: Config, access: string) {
   if (rows.length !== 1 || rows[0].user_id !== user.id) throw new Denied();
   return user;
 }
-function issue(cfg: Config, user: User, tokens?: Tokens) {
+function issue(cfg: Config, user: User, unlock: boolean, tokens?: Tokens) {
   const id = user.id,
     stamp = id + "." + (Date.now() + 300000);
   const res = reply(200, {
     id,
-    email: user.email,
-    vault: derive(cfg, "vault:v1:" + id),
+    ...(unlock && { email: user.email, vault: derive(cfg, "vault:v1:" + id) }),
   });
   res.cookies.set("nc-api", stamp + "." + derive(cfg, "api:" + stamp), {
     ...options,
@@ -117,6 +125,10 @@ export async function POST(req: NextRequest) {
     const source = new URL(origin);
     if (
       source.host !== req.headers.get("host") ||
+      source.hostname.endsWith("--" + testHost) ||
+      (process.env.CONTEXT &&
+        process.env.CONTEXT !== "production" &&
+        process.env.CONTEXT !== "dev") ||
       (source.protocol !== "https:" &&
         !["localhost", "127.0.0.1"].includes(source.hostname))
     )
@@ -155,10 +167,23 @@ export async function POST(req: NextRequest) {
   }
   if (!cfg) return reply(503, { unconfigured: true });
   try {
-    if (action === "session") {
+    if (action === "isolation-check") {
+      if (origin !== "https://" + testHost) return reply(403);
+      if (!access) return reply(401);
+      const user = await member(cfg, access);
+      return await checkIsolation(
+        cfg,
+        user.id,
+        access,
+        req.cookies.get("nc-acceptance")?.value,
+        body.step,
+      );
+    }
+    if (action === "session" || action === "check") {
+      const unlock = action === "session";
       if (access) {
         try {
-          return issue(cfg, await member(cfg, access));
+          return issue(cfg, await member(cfg, access), unlock);
         } catch (e) {
           if (!(e instanceof Denied) || !refresh) throw e;
         }
@@ -171,7 +196,7 @@ export async function POST(req: NextRequest) {
         undefined,
         { refresh_token: refresh },
       );
-      return issue(cfg, await member(cfg, tokens.access_token), tokens);
+      return issue(cfg, await member(cfg, tokens.access_token), unlock, tokens);
     }
     const email =
       typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
@@ -215,7 +240,7 @@ export async function POST(req: NextRequest) {
       { email, password },
     );
     const user = await member(cfg, tokens.access_token);
-    return issue(cfg, user, tokens);
+    return issue(cfg, user, false, tokens);
   } catch (e) {
     return e instanceof Denied ? clear(401) : reply(503);
   }

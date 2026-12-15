@@ -95,7 +95,7 @@ export function AccountGate() {
             setMode("login");
             return;
           }
-          const { res, data } = await request("session");
+          const { res, data } = await request(opened ? "check" : "session");
           if (disposed || leaving.current) return;
           if (epoch() !== start) return changed();
           if (!res.ok) {

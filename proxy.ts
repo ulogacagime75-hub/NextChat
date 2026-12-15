@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { testHost } from "./app/account/site";
 import { ticketValid } from "./app/account/server";
 
 // Do not pass any browser cookies on to model providers or external rewrites.
@@ -12,6 +13,17 @@ export function proxy(request: NextRequest) {
     return NextResponse.json(
       { error: "Sign in required" },
       { status: 401, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+  // No external model, sharing or sync gateways during the private auth trial.
+  if (
+    request.headers.get("host") === testHost &&
+    ((path.startsWith("/api/") && path !== "/api/config") ||
+      path === "/sharegpt")
+  ) {
+    return NextResponse.json(
+      { error: "Disabled during acceptance" },
+      { status: 403 },
     );
   }
   const headers = new Headers(request.headers);

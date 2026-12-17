@@ -1,8 +1,10 @@
+import { externalServicesEnabled, unavailable } from "@/app/account/gateways";
 import md5 from "spark-md5";
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSideConfig } from "@/app/config/server";
 
 async function handle(req: NextRequest) {
+  if (!externalServicesEnabled()) return unavailable();
   const serverConfig = getServerSideConfig();
   const storeUrl = () =>
     `https://api.cloudflare.com/client/v4/accounts/${serverConfig.cloudflareAccountId}/storage/kv/namespaces/${serverConfig.cloudflareKVNamespaceId}`;

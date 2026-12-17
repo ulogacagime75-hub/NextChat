@@ -1,4 +1,5 @@
 "use server";
+import { externalServicesEnabled } from "../account/gateways";
 import {
   createClient,
   executeRequest,
@@ -412,5 +413,5 @@ async function updateMcpConfig(config: McpConfigData): Promise<void> {
 
 // 检查 MCP 是否启用
 export async function isMcpEnabled() {
-  return process.env.ENABLE_MCP === "true";
+  return externalServicesEnabled() && process.env.ENABLE_MCP === "true";
 }

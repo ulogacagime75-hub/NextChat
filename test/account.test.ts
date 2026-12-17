@@ -6,7 +6,7 @@ import { proxy } from "../proxy";
 import { chatForCloud } from "../app/account/scope";
 import type { ChatSession } from "../app/store/chat";
 
-const origin = "https://nextchat.invalid";
+const origin = "https://nextchat-cloud-sync-9jjw.netlify.app";
 const a = "00000000-0000-4000-8000-000000000001";
 const b = "00000000-0000-4000-8000-000000000002";
 const user = (id: string) => ({
@@ -28,7 +28,7 @@ function post(action: string, fields = {}, cookies = "", source = origin) {
       headers: {
         "content-type": "application/json",
         origin: source,
-        host: "nextchat.invalid",
+        host: new URL(origin).host,
         "x-nextchat-account": "1",
         cookie: cookies,
       },

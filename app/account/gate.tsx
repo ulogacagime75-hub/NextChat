@@ -26,6 +26,8 @@ async function request(action: string, fields: Record<string, string> = {}) {
     body: JSON.stringify({ action, ...fields }),
     signal: AbortSignal.timeout(25000),
   });
+  // The edge limiter can return a non-JSON 429 response.
+  if (res.status === 429) return { res, data: {} };
   const data = await res.json();
   return { res, data };
 }
@@ -207,6 +209,8 @@ export function AccountGate() {
           setInfo(
             data.unconfigured
               ? "测试站尚未连接 Supabase。"
+              : res.status === 429
+              ? "请求过于频繁，请至少等一分钟再试。"
               : res.status >= 500
               ? "暂时无法连接认证服务，请稍后重试。"
               : mode === "login" && fields.password !== fields.password.trim()

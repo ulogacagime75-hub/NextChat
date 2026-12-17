@@ -1,32 +1,31 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { ticketValid } from "../../account/server";
 
-import { getServerSideConfig } from "../../config/server";
-
-const serverConfig = getServerSideConfig();
-
-// Danger! Do not hard code any secret value here!
-// 警告！不要在这里写入任何敏感信息！
-const DANGER_CONFIG = {
-  needCode: serverConfig.needCode,
-  hideUserApiKey: serverConfig.hideUserApiKey,
-  disableGPT4: serverConfig.disableGPT4,
-  hideBalanceQuery: serverConfig.hideBalanceQuery,
-  disableFastLink: serverConfig.disableFastLink,
-  customModels: serverConfig.customModels,
-  defaultModel: serverConfig.defaultModel,
-  visionModels: serverConfig.visionModels,
+// No model, upstream URL, credential or deployment-specific configuration.
+const UI_CONFIG = {
+  needCode: false,
+  hideUserApiKey: true,
+  disableGPT4: false,
+  hideBalanceQuery: true,
+  disableFastLink: true,
+  customModels: "",
+  defaultModel: "",
+  visionModels: "",
 };
 
 declare global {
-  type DangerConfig = typeof DANGER_CONFIG;
+  type DangerConfig = typeof UI_CONFIG;
 }
 
-async function handle() {
-  return NextResponse.json(DANGER_CONFIG);
+async function handle(req: NextRequest) {
+  const ok = ticketValid(req.cookies.get("nc-api")?.value ?? "");
+  return NextResponse.json(ok ? UI_CONFIG : {}, {
+    status: ok ? 200 : 401,
+    headers: { "Cache-Control": "private, no-store" },
+  });
 }
 
 export const GET = handle;
 export const POST = handle;
-
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

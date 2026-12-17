@@ -99,3 +99,17 @@ test("a service error does not imply bad credentials or repeat the request", asy
   expect((await screen.findByRole("status")).textContent).toContain("认证服务");
   expect(remote).toHaveBeenCalledTimes(1);
 });
+
+test("a non-JSON edge limit gives a cooldown without retrying", async () => {
+  remote.mockResolvedValueOnce({ ok: false, status: 429 } as Response);
+  render(<AccountGate />);
+  fireEvent.change(await screen.findByLabelText("邮箱"), {
+    target: { value: "fixture@example.invalid" },
+  });
+  fireEvent.change(screen.getByLabelText("密码"), {
+    target: { value: "fixture" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "登录" }));
+  expect((await screen.findByRole("status")).textContent).toContain("一分钟");
+  expect(remote).toHaveBeenCalledTimes(1);
+});

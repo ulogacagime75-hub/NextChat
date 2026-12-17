@@ -1,3 +1,4 @@
+import { externalServicesEnabled, unavailable } from "@/app/account/gateways";
 import { NextRequest, NextResponse } from "next/server";
 import { STORAGE_KEY, internalAllowedWebDavEndpoints } from "../../../constant";
 import { getServerSideConfig } from "@/app/config/server";
@@ -21,6 +22,7 @@ async function handle(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> },
 ) {
+  if (!externalServicesEnabled()) return unavailable();
   const params = await context.params;
   if (req.method === "OPTIONS") {
     return NextResponse.json({ body: "OK" }, { status: 200 });

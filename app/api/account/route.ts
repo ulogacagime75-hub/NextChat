@@ -1,5 +1,5 @@
-import { testHost } from "../../account/site";
-import { checkIsolation } from "../../account/isolation-check";
+import { trustedOrigin } from "../../account/site";
+import { allowAttempt, readAccountBody } from "../../account/limits";
 import { NextRequest, NextResponse } from "next/server";
 import { settings, derive, type Config } from "../../account/server";
 
@@ -37,6 +37,12 @@ function clear(status: number) {
   return res;
 }
 class Denied extends Error {}
+class TooMany extends Error {}
+function limited() {
+  const response = reply(429);
+  response.headers.set("Retry-After", "60");
+  return response;
+}
 async function call<T>(
   cfg: Config,
   path: string,
@@ -57,6 +63,7 @@ async function call<T>(
     signal: AbortSignal.timeout(10000),
   });
   if (!res.ok) {
+    if (res.status === 429) throw new TooMany();
     if ([400, 401, 403, 422].includes(res.status)) throw new Denied();
     throw new Error("Auth unavailable");
   }
@@ -74,7 +81,7 @@ async function member(cfg: Config, access: string) {
   if (
     !user.email_confirmed_at ||
     !user.email ||
-    user.is_anonymous ||
+    user.is_anonymous !== false ||
     !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(user.id)
   )
     throw new Denied();
@@ -117,27 +124,22 @@ export async function POST(req: NextRequest) {
   const origin = req.headers.get("origin");
   if (
     !origin ||
-    !req.headers.get("content-type")?.startsWith("application/json") ||
-    req.headers.get("x-nextchat-account") !== "1"
+    !trustedOrigin(origin, req.headers.get("host")) ||
+    req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !==
+      "application/json" ||
+    req.headers.get("x-nextchat-account") !== "1" ||
+    (req.headers.has("sec-fetch-site") &&
+      req.headers.get("sec-fetch-site") !== "same-origin")
   )
     return reply(403);
-  try {
-    const source = new URL(origin);
-    if (
-      source.host !== req.headers.get("host") ||
-      source.hostname.endsWith("--" + testHost) ||
-      (process.env.CONTEXT &&
-        process.env.CONTEXT !== "production" &&
-        process.env.CONTEXT !== "dev") ||
-      (source.protocol !== "https:" &&
-        !["localhost", "127.0.0.1"].includes(source.hostname))
-    )
-      return reply(403);
-  } catch {
-    return reply(403);
-  }
-  const body = await req.json().catch(() => null);
+  const body = await readAccountBody(req);
   const action = body?.action;
+  if (
+    !["session", "check", "login", "logout", "recover", "reset"].includes(
+      action,
+    )
+  )
+    return reply(400);
   const cfg = settings();
   const access = req.cookies.get("nc-access")?.value;
   const refresh = req.cookies.get("nc-refresh")?.value;
@@ -167,18 +169,6 @@ export async function POST(req: NextRequest) {
   }
   if (!cfg) return reply(503, { unconfigured: true });
   try {
-    if (action === "isolation-check") {
-      if (origin !== "https://" + testHost) return reply(403);
-      if (!access) return reply(401);
-      const user = await member(cfg, access);
-      return await checkIsolation(
-        cfg,
-        user.id,
-        access,
-        req.cookies.get("nc-acceptance")?.value,
-        body.step,
-      );
-    }
     if (action === "session" || action === "check") {
       const unlock = action === "session";
       if (access) {
@@ -201,8 +191,9 @@ export async function POST(req: NextRequest) {
     const email =
       typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
     const password = body?.password;
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254)
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
       return reply(400);
+    if (!allowAttempt(cfg, action, email)) return limited();
     if (action === "recover") {
       // Use the same response for nonexistent addresses.
       await call(cfg, "/auth/v1/recover", "POST", undefined, { email }).catch(
@@ -242,6 +233,10 @@ export async function POST(req: NextRequest) {
     const user = await member(cfg, tokens.access_token);
     return issue(cfg, user, false, tokens);
   } catch (e) {
-    return e instanceof Denied ? clear(401) : reply(503);
+    return e instanceof Denied
+      ? clear(401)
+      : e instanceof TooMany
+      ? limited()
+      : reply(503);
   }
 }

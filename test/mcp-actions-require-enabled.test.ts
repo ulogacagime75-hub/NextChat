@@ -78,24 +78,13 @@ describe("MCP server actions require MCP to be enabled", () => {
       process.env.CODE = "test-code";
     });
 
-    test("isMcpEnabled reports enabled", async () => {
-      expect(await isMcpEnabled()).toBe(true);
-    });
-
-    test("getMcpConfigFromFile proceeds instead of rejecting", async () => {
-      await expect(getMcpConfigFromFile("test-code")).resolves.toBeDefined();
-    });
-
-    test("getMcpConfigFromFile rejects an invalid access code", async () => {
-      await expect(getMcpConfigFromFile("wrong-code")).rejects.toThrow(
-        "Unauthorized MCP request",
+    test("private build stays disabled even with a valid legacy access code", async () => {
+      expect(await isMcpEnabled()).toBe(false);
+      await expect(getMcpConfigFromFile("test-code")).rejects.toThrow(
+        "MCP is not enabled",
       );
-    });
-
-    test("MCP fails closed when CODE is not configured", async () => {
-      delete process.env.CODE;
-      await expect(getMcpConfigFromFile("")).rejects.toThrow(
-        "MCP requires CODE to be configured",
+      await expect(getMcpConfigFromFile("wrong-code")).rejects.toThrow(
+        "MCP is not enabled",
       );
     });
   });

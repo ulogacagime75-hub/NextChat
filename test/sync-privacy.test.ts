@@ -2,8 +2,14 @@
 import { jest } from "@jest/globals";
 import type { NextRequest } from "next/server";
 import { STORAGE_KEY, internalAllowedWebDavEndpoints } from "../app/constant";
-import { POST } from "../app/api/upstash/[action]/[...key]/route";
-import { PUT } from "../app/api/webdav/[...path]/route";
+// Exercise the legacy transports in isolation, with no real network or secrets.
+// The production guard is tested independently in private-access.test.ts.
+jest.unstable_mockModule("@/app/account/gateways", () => ({
+  externalServicesEnabled: () => true,
+  unavailable: () => {
+    throw Error("unexpected");
+  },
+}));
 
 describe("private sync diagnostics", () => {
   afterEach(() => {
@@ -13,6 +19,10 @@ describe("private sync diagnostics", () => {
   test.each(["Upstash", "WebDAV"])(
     "%s logs only an operation and status on failure",
     async (provider) => {
+      const { POST } = await import(
+        "../app/api/upstash/[action]/[...key]/route"
+      );
+      const { PUT } = await import("../app/api/webdav/[...path]/route");
       const originalFetch = global.fetch;
       const upstream = new Response("fixture-body", {
         status: 503,

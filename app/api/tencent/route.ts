@@ -1,3 +1,4 @@
+import { externalServicesEnabled, unavailable } from "@/app/account/gateways";
 import { getServerSideConfig } from "@/app/config/server";
 import { TENCENT_BASE_URL, ModelProvider } from "@/app/constant";
 import { prettyObject } from "@/app/utils/format";
@@ -8,6 +9,7 @@ import { getHeader } from "@/app/utils/tencent";
 const serverConfig = getServerSideConfig();
 
 async function handle(req: NextRequest) {
+  if (!externalServicesEnabled()) return unavailable();
   if (req.method === "OPTIONS") {
     return NextResponse.json({ body: "OK" }, { status: 200 });
   }

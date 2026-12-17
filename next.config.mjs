@@ -35,77 +35,38 @@ const nextConfig = {
   },
 };
 
-const CorsHeaders = [
-  { key: "Access-Control-Allow-Credentials", value: "true" },
-  { key: "Access-Control-Allow-Origin", value: "*" },
-  {
-    key: "Access-Control-Allow-Methods",
-    value: "*",
-  },
-  {
-    key: "Access-Control-Allow-Headers",
-    value: "*",
-  },
-  {
-    key: "Access-Control-Max-Age",
-    value: "86400",
-  },
-];
-
+// No external rewrites or cross-origin APIs in the private two-user build.
 if (mode !== "export") {
-  nextConfig.headers = async () => {
-    return [
-      {
-        source: "/api/:path((?!account(?:/|$)).*)",
-        headers: CorsHeaders,
-      },
-    ];
-  };
-
-  nextConfig.rewrites = async () => {
-    const ret = [
-      // adjust for previous version directly using "/api/proxy/" as proxy base route
-      // {
-      //   source: "/api/proxy/v1/:path*",
-      //   destination: "https://api.openai.com/v1/:path*",
-      // },
-      {
-        // https://{resource_name}.openai.azure.com/openai/deployments/{deploy_name}/chat/completions
-        source:
-          "/api/proxy/azure/:resource_name/deployments/:deploy_name/:path*",
-        destination:
-          "https://:resource_name.openai.azure.com/openai/deployments/:deploy_name/:path*",
-      },
-      {
-        source: "/api/proxy/google/:path*",
-        destination: "https://generativelanguage.googleapis.com/:path*",
-      },
-      {
-        source: "/api/proxy/openai/:path*",
-        destination: "https://api.openai.com/:path*",
-      },
-      {
-        source: "/api/proxy/anthropic/:path*",
-        destination: "https://api.anthropic.com/:path*",
-      },
-      {
-        source: "/google-fonts/:path*",
-        destination: "https://fonts.googleapis.com/:path*",
-      },
-      {
-        source: "/sharegpt",
-        destination: "https://sharegpt.com/api/conversations",
-      },
-      {
-        source: "/api/proxy/alibaba/:path*",
-        destination: "https://dashscope.aliyuncs.com/api/:path*",
-      },
-    ];
-
-    return {
-      beforeFiles: ret,
-    };
-  };
+  nextConfig.headers = async () => [
+    {
+      source: "/:path*",
+      headers: [
+        { key: "Referrer-Policy", value: "no-referrer" },
+        { key: "X-Content-Type-Options", value: "nosniff" },
+        { key: "X-Frame-Options", value: "DENY" },
+        {
+          key: "Content-Security-Policy",
+          value: [
+            "default-src 'self'",
+            "base-uri 'none'",
+            "object-src 'none'",
+            "frame-ancestors 'none'",
+            "form-action 'self'",
+            "connect-src 'self'",
+            "frame-src 'none'",
+            "img-src 'self' data: blob:",
+            "media-src 'self' blob: data:",
+            "worker-src 'self' blob:",
+            "font-src 'self' data:",
+            "style-src 'self' 'unsafe-inline'",
+            "script-src 'self' 'unsafe-inline'" +
+              (process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""),
+            "script-src-attr 'none'",
+          ].join("; "),
+        },
+      ],
+    },
+  ];
 }
 
 export default nextConfig;

@@ -1,9 +1,11 @@
+import { externalServicesEnabled, unavailable } from "@/app/account/gateways";
 import { NextRequest, NextResponse } from "next/server";
 
 async function handle(
   req: NextRequest,
   context: { params: Promise<{ action: string; key: string[] }> },
 ) {
+  if (!externalServicesEnabled()) return unavailable();
   const params = await context.params;
   const requestUrl = new URL(req.url);
   const endpoint = requestUrl.searchParams.get("endpoint");

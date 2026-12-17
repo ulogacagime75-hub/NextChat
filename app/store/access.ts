@@ -19,7 +19,6 @@ import {
   SILICONFLOW_BASE_URL,
   AI302_BASE_URL,
 } from "../constant";
-import { getHeaders } from "../client/api";
 import { getClientConfig } from "../config/client";
 import { createPersistStore } from "../utils/store";
 import { ensure } from "../utils/clone";
@@ -254,12 +253,13 @@ export const useAccessStore = createPersistStore(
       fetchState = 1;
       fetch("/api/config", {
         method: "post",
-        body: null,
-        headers: {
-          ...getHeaders(),
-        },
+        credentials: "same-origin",
+        cache: "no-store",
       })
-        .then((res) => res.json())
+        .then((res) => {
+          if (!res.ok) throw Error("Config unavailable");
+          return res.json();
+        })
         .then((res) => {
           const defaultModel = res.defaultModel ?? "";
           if (defaultModel !== "") {

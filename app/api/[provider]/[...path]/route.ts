@@ -1,3 +1,4 @@
+import { externalServicesEnabled, unavailable } from "@/app/account/gateways";
 import { ApiPath } from "@/app/constant";
 import { NextRequest } from "next/server";
 import { handle as openaiHandler } from "../../openai";
@@ -21,6 +22,7 @@ async function handle(
   req: NextRequest,
   context: { params: Promise<{ provider: string; path: string[] }> },
 ) {
+  if (!externalServicesEnabled()) return unavailable();
   const params = await context.params;
   const apiPath = `/api/${params.provider}`;
   switch (apiPath) {

@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'"
+    />
+    <title>NextChat · 手机自测</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: #153c39;
+        background: #eef5f1;
+        font:
+          16px/1.55 system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 540px;
+        margin: auto;
+        padding: 20px 16px 32px;
+        padding-bottom: calc(32px + env(safe-area-inset-bottom));
+      }
+      header,
+      footer,
+      .row,
+      li {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      header {
+        color: #176762;
+        font-weight: 700;
+      }
+      header span {
+        font-size: 13px;
+        background: #d6ece4;
+        padding: 4px 10px;
+        border-radius: 20px;
+      }
+      h1 {
+        font-size: 27px;
+        margin: 20px 0 4px;
+      }
+      p {
+        margin: 0 0 14px;
+        color: #47615d;
+        font-size: 14px;
+      }
+      section {
+        background: #fff;
+        padding: 16px;
+        border-radius: 19px;
+        border: 1px solid #d7e6de;
+        margin: 14px 0;
+      }
+      h2 {
+        font-size: 17px;
+        margin: 0;
+      }
+      ul {
+        padding: 0;
+        margin: 10px 0 0;
+      }
+      li {
+        padding: 7px 0;
+        font-size: 14px;
+        border-top: 1px solid #e7efeb;
+      }
+      b {
+        color: #127061;
+        font-size: 14px;
+      }
+      .warn {
+        color: #995009;
+      }
+      button,
+      textarea {
+        font: inherit;
+        border: 0;
+        border-radius: 12px;
+        min-height: 46px;
+      }
+      button {
+        color: white;
+        background: #12665b;
+        padding: 9px 15px;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+      button:disabled {
+        opacity: 0.55;
+      }
+      #reset {
+        background: none;
+        color: #11645a;
+        padding: 4px;
+      }
+      textarea {
+        background: #f4f7f5;
+        width: 100%;
+        resize: vertical;
+        padding: 12px;
+        min-width: 0;
+        color: #143836;
+        border: 1px solid #ceded6;
+      }
+      #feed {
+        max-height: 235px;
+        overflow: auto;
+        margin: 6px 0 12px;
+      }
+      #feed div {
+        background: #edf4f1;
+        padding: 9px 12px;
+        margin: 7px 0;
+        border-radius: 13px;
+        max-width: 90%;
+        width: fit-content;
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+      }
+      #feed .mine {
+        margin-left: auto;
+        color: white;
+        background: #12665b;
+      }
+      footer {
+        color: #496a63;
+        font-size: 13px;
+      }
+      :focus-visible {
+        outline: 3px solid #63b6a6;
+        outline-offset: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>NextChat <span>本机模拟 · 无需登录</span></header>
+      <h1>手机兼容性自测</h1>
+      <p id="intro">
+        只用示例文字试输入。页面不连接账号或模型，不读取聊天记录。
+      </p>
+      <section>
+        <div class="row">
+          <h2>试试键盘和滚动</h2>
+          <button id="reset" type="button">清空模拟</button>
+        </div>
+        <div id="feed" role="log" aria-live="polite">
+          <div>试着输入「你好，手机」并换行，再点模拟发送。</div>
+        </div>
+        <div class="row">
+          <textarea
+            autocomplete="off"
+            spellcheck="false"
+            maxlength="240"
+            rows="2"
+            aria-label="模拟输入"
+            placeholder="不要输入私人信息"
+          ></textarea
+          ><button id="send" type="button" disabled>模拟发送</button>
+        </div>
+      </section>
+      <section>
+        <div class="row">
+          <h2>浏览器能力</h2>
+          <b id="result" role="status">等待检测</b>
+        </div>
+        <noscript>当前查看器没有启用脚本，请改用系统浏览器。</noscript>
+        <ul id="checks"></ul>
+      </section>
+      <p id="hint">
+        如一直显示等待检测，请用系统浏览器打开，避免使用聊天软件预览。这里只检查基础能力。
+      </p>
+      <footer>请再试一次横屏和竖屏。刷新后模拟文字会清空。</footer>
+    </main>
+    <script>
+      (function () {
+        "use strict";
+        var byId = function (id) {
+          return document.getElementById(id);
+        };
+        var input = document.querySelector("textarea"),
+          feed = byId("feed"),
+          send = byId("send");
+        function bubble(text, mine) {
+          var div = document.createElement("div");
+          div.textContent = text;
+          if (mine) div.className = "mine";
+          feed.appendChild(div);
+          while (feed.children.length > 24) feed.removeChild(feed.firstChild);
+          feed.scrollTop = feed.scrollHeight;
+        }
+        input.oninput = function () {
+          send.disabled = !input.value.trim();
+        };
+        send.onclick = function () {
+          if (!input.value.trim()) return;
+          bubble(input.value, true);
+          input.value = "";
+          send.disabled = true;
+          bubble("模拟回复 · 输入已显示在这台手机上。", false);
+        };
+        byId("reset").onclick = function () {
+          input.value = "";
+          feed.textContent = "";
+          send.disabled = true;
+        };
+        window.addEventListener("pageshow", function () {
+          input.value = "";
+          send.disabled = true;
+        });
+        var local = location.protocol !== "https:";
+        byId("hint").textContent = local
+          ? "本地文件可能受限。标为待复核的项目需要在 HTTPS 网页上再测，不能直接认定手机不兼容。"
+          : "这里只验证基础能力。账号登录、跨设备同步和模型均未参与测试。";
+        var pending = 0,
+          failed = 0,
+          finished = false;
+        function report() {
+          if (!finished || pending) return;
+          byId("result").textContent = failed
+            ? failed + " 项待复核"
+            : "基础检测通过";
+          byId("result").className = failed ? "warn" : "";
+        }
+        function check(name, run) {
+          var li = document.createElement("li"),
+            status = document.createElement("b"),
+            done = false;
+          li.textContent = name;
+          status.textContent = "检测中";
+          li.appendChild(status);
+          byId("checks").appendChild(li);
+          pending++;
+          function finish(ok) {
+            if (done) return;
+            done = true;
+            if (!ok) failed++;
+            status.textContent = ok ? "通过" : "待复核";
+            status.className = ok ? "" : "warn";
+            pending--;
+            report();
+          }
+          setTimeout(function () {
+            finish(false);
+          }, 4000);
+          try {
+            Promise.resolve(run()).then(
+              function (ok) {
+                finish(!!ok);
+              },
+              function () {
+                finish(false);
+              },
+            );
+          } catch (e) {
+            finish(false);
+          }
+        }
+        var key =
+          "nc-device-probe-" +
+          Date.now() +
+          "-" +
+          Math.random().toString(36).slice(2);
+        check("安全上下文", function () {
+          return window.isSecureContext;
+        });
+        check("安全随机数与 UUID", function () {
+          return (
+            crypto.getRandomValues(new Uint8Array(24)) &&
+            crypto.randomUUID().length === 36
+          );
+        });
+        check("文本编码与超时控制", function () {
+          return (
+            new TextDecoder().decode(new TextEncoder().encode("中文")) ===
+              "中文" && AbortSignal.timeout(1000)
+          );
+        });
+        check("多标签页锁", function () {
+          return navigator.locks.request(key, function () {
+            return true;
+          });
+        });
+        check("本地存储读写", function () {
+          if (localStorage.getItem(key) !== null) return false;
+          localStorage.setItem(key, "ok");
+          try {
+            return localStorage.getItem(key) === "ok";
+          } finally {
+            localStorage.removeItem(key);
+          }
+        });
+        check("IndexedDB 临时读写", function () {
+          return new Promise(function (resolve) {
+            var request = indexedDB.open(key, 1),
+              created = false;
+            request.onupgradeneeded = function (event) {
+              if (event.oldVersion !== 0) {
+                request.transaction.abort();
+                return;
+              }
+              request.result.createObjectStore("probe");
+              created = true;
+            };
+            request.onerror = function () {
+              resolve(false);
+            };
+            request.onsuccess = function () {
+              var db = request.result,
+                ok = false;
+              if (!created) {
+                db.close();
+                resolve(false);
+                return;
+              }
+              function clean() {
+                db.close();
+                var del = indexedDB.deleteDatabase(key);
+                del.onsuccess = function () {
+                  resolve(ok);
+                };
+                del.onerror = del.onblocked = function () {
+                  resolve(false);
+                };
+              }
+              try {
+                var tx = db.transaction("probe", "readwrite"),
+                  table = tx.objectStore("probe");
+                tx.oncomplete = clean;
+                tx.onabort = function () {
+                  ok = false;
+                  clean();
+                };
+                table.put("ok", "test");
+                var read = table.get("test");
+                read.onsuccess = function () {
+                  ok = read.result === "ok";
+                };
+              } catch (e) {
+                clean();
+              }
+            };
+          });
+        });
+        finished = true;
+        report();
+      })();
+    </script>
+  </body>
+</html>

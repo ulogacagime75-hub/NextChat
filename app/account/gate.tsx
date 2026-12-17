@@ -189,11 +189,14 @@ export function AccountGate() {
     e.preventDefault();
     if (busy) return;
     const form = new FormData(e.currentTarget);
+    // Autofill can change the displayed value without firing a React change event.
+    // Read both fields together and preserve the password exactly as entered.
     const fields = {
-      email: email.trim(),
+      email: String(form.get("email") ?? "").trim(),
       password: String(form.get("password") ?? ""),
       otp: String(form.get("otp") ?? ""),
     };
+    setEmail(fields.email);
     setBusy(true);
     setInfo("");
     try {
@@ -204,8 +207,12 @@ export function AccountGate() {
           setInfo(
             data.unconfigured
               ? "测试站尚未连接 Supabase。"
-              : res.status === 503
+              : res.status >= 500
               ? "暂时无法连接认证服务，请稍后重试。"
+              : mode === "login" && fields.password !== fields.password.trim()
+              ? "登录未成功。密码首尾有空格或其他空白字符，请确认是否符合原密码。"
+              : mode === "login"
+              ? "登录未成功，请核对邮箱和密码。"
               : "无法完成验证，请检查账号、密码或验证码。",
           );
           return;
@@ -270,7 +277,9 @@ export function AccountGate() {
                   type="email"
                   required
                   autoComplete="username"
-                  value={email}
+                  defaultValue={email}
+                  autoCapitalize="none"
+                  spellCheck={false}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="你的邮箱"
                 />

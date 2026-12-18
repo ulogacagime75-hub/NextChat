@@ -1,4 +1,8 @@
-import { trustedOrigin } from "../../account/site";
+import {
+  passwordRecoveryEnabled,
+  phoneOnly,
+  trustedOrigin,
+} from "../../account/site";
 import { allowAttempt, readAccountBody } from "../../account/limits";
 import { NextRequest, NextResponse } from "next/server";
 import { settings, derive, type Config } from "../../account/server";
@@ -121,6 +125,7 @@ function issue(cfg: Config, user: User, unlock: boolean, tokens?: Tokens) {
   return res;
 }
 export async function POST(req: NextRequest) {
+  if (phoneOnly()) return reply(403);
   const origin = req.headers.get("origin");
   if (
     !origin ||
@@ -140,6 +145,11 @@ export async function POST(req: NextRequest) {
     )
   )
     return reply(400);
+  if (
+    (action === "recover" || action === "reset") &&
+    !passwordRecoveryEnabled()
+  )
+    return reply(403);
   const cfg = settings();
   const access = req.cookies.get("nc-access")?.value;
   const refresh = req.cookies.get("nc-refresh")?.value;

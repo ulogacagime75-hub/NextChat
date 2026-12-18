@@ -1,4 +1,13 @@
-// Only the approved private deployment may contact this project's Auth server.
+// Server-side gates. Never select a mode from a request header or URL.
+export function phoneOnly() {
+  return process.env.PHONE_CHECK_ONLY_BUILD === "1";
+}
+
+export function passwordRecoveryEnabled() {
+  return !phoneOnly() && process.env.NEXTCHAT_PASSWORD_RECOVERY === "1";
+}
+
+// Only the approved test deployment may contact this project's Auth server.
 export const testHost = "nextchat-cloud-sync-9jjw.netlify.app";
 
 export function trustedOrigin(origin: string, host: string | null) {

@@ -17,6 +17,7 @@ const epoch = () => localStorage.getItem(CHANGE_KEY);
 function publish(kind: string) {
   localStorage.setItem(CHANGE_KEY, kind + ":" + crypto.randomUUID());
 }
+class AccessPage extends Error {}
 async function request(action: string, fields: Record<string, string> = {}) {
   const res = await fetch(accountPath, {
     method: "POST",
@@ -28,6 +29,17 @@ async function request(action: string, fields: Record<string, string> = {}) {
   });
   // The edge limiter can return a non-JSON 429 response.
   if (res.status === 429) return { res, data: {} };
+  // Private access can expire before the app receives the request.
+  // Never parse/render a platform login page or retry submitted credentials.
+  if (
+    (res.status === 401 || res.status === 403) &&
+    !res.headers
+      .get("content-type")
+      ?.toLowerCase()
+      .startsWith("application/json")
+  ) {
+    throw new AccessPage();
+  }
   const data = await res.json();
   return { res, data };
 }
@@ -46,7 +58,11 @@ function leave() {
   lock();
 }
 
-export function AccountGate() {
+export function AccountGate({
+  allowRecovery = false,
+}: {
+  allowRecovery?: boolean;
+}) {
   const [mode, setMode] = useState<Mode>("loading");
   const [Home, setHome] = useState<ComponentType | null>(null);
   const [email, setEmail] = useState("");
@@ -236,8 +252,12 @@ export function AccountGate() {
         leaving.current = true;
         reload();
       });
-    } catch {
-      setInfo("暂时无法连接，请检查网络及浏览器权限。");
+    } catch (error) {
+      setInfo(
+        error instanceof AccessPage
+          ? "站点访问验证可能已过期，请刷新页面后重试。"
+          : "暂时无法连接，请检查网络及浏览器权限。",
+      );
     } finally {
       setBusy(false);
     }
@@ -324,17 +344,19 @@ export function AccountGate() {
                   ? "发送验证码"
                   : "更新密码"}
               </button>
-              <button
-                className={styles.link}
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  setInfo("");
-                  setMode(mode === "login" ? "recover" : "login");
-                }}
-              >
-                {mode === "login" ? "忘记密码？" : "返回登录"}
-              </button>
+              {allowRecovery && (
+                <button
+                  className={styles.link}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setInfo("");
+                    setMode(mode === "login" ? "recover" : "login");
+                  }}
+                >
+                  {mode === "login" ? "忘记密码？" : "返回登录"}
+                </button>
+              )}
             </form>
           )
         )}

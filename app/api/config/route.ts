@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { phoneOnly } from "../../account/site";
+import { unavailable } from "../../account/gateways";
 import { ticketValid } from "../../account/server";
 
 // No model, upstream URL, credential or deployment-specific configuration.
@@ -18,6 +20,7 @@ declare global {
 }
 
 async function handle(req: NextRequest) {
+  if (phoneOnly()) return unavailable();
   const ok = ticketValid(req.cookies.get("nc-api")?.value ?? "");
   return NextResponse.json(ok ? UI_CONFIG : {}, {
     status: ok ? 200 : 401,

@@ -6,8 +6,12 @@ console.log("[Next] build mode", mode);
 const disableChunk = !!process.env.DISABLE_CHUNK || mode === "export";
 console.log("[Next] build with chunk: ", !disableChunk);
 
+const phoneOnly = process.env.NEXTCHAT_PHONE_ONLY === "1";
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Embed only a non-secret policy bit. Proxy and route functions must agree
+  // even when they have different runtime environments on Netlify.
+  env: { PHONE_CHECK_ONLY_BUILD: phoneOnly ? "1" : "0" },
   webpack(config) {
     config.module.rules.push({
       test: /\.svg$/,
@@ -37,6 +41,11 @@ const nextConfig = {
 
 // No external rewrites or cross-origin APIs in the private two-user build.
 if (mode !== "export") {
+  if (phoneOnly) {
+    nextConfig.redirects = async () => [
+      { source: "/", destination: "/mobile-check.html", permanent: false },
+    ];
+  }
   nextConfig.headers = async () => [
     {
       source: "/:path*",

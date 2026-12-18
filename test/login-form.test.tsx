@@ -39,6 +39,7 @@ test("first submit uses the displayed email even after autofill without a change
   remote.mockResolvedValueOnce({
     ok: false,
     status: 401,
+    headers: new Headers({ "Content-Type": "application/json" }),
     json: async () => ({}),
   } as Response);
   render(<AccountGate />);
@@ -69,7 +70,7 @@ test("recovery keeps the submitted address across screens, never the password", 
     status: 200,
     json: async () => ({}),
   } as Response);
-  render(<AccountGate />);
+  render(<AccountGate allowRecovery />);
   fireEvent.click(await screen.findByRole("button", { name: "忘记密码？" }));
   const email = screen.getByLabelText<HTMLInputElement>("邮箱");
   email.value = "recover@example.invalid";
@@ -112,4 +113,25 @@ test("a non-JSON edge limit gives a cooldown without retrying", async () => {
   fireEvent.click(screen.getByRole("button", { name: "登录" }));
   expect((await screen.findByRole("status")).textContent).toContain("一分钟");
   expect(remote).toHaveBeenCalledTimes(1);
+});
+
+test("recovery is hidden and a non-JSON platform rejection asks for a refresh without retry", async () => {
+  const parse = jest.fn();
+  remote.mockResolvedValueOnce({
+    ok: false,
+    status: 401,
+    headers: new Headers({ "Content-Type": "text/html" }),
+    json: parse,
+  } as unknown as Response);
+  render(<AccountGate />);
+  const email = await screen.findByLabelText("邮箱");
+  expect(screen.queryByRole("button", { name: "忘记密码？" })).toBeNull();
+  fireEvent.change(email, { target: { value: "probe@example.invalid" } });
+  fireEvent.change(screen.getByLabelText("密码"), {
+    target: { value: "fixture" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "登录" }));
+  expect((await screen.findByRole("status")).textContent).toContain("刷新页面");
+  expect(remote).toHaveBeenCalledTimes(1);
+  expect(parse).not.toHaveBeenCalled();
 });

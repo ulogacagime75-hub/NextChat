@@ -172,6 +172,7 @@ test("email budget is separate per action and caps cardinality for each minute",
   expect(allow(cfg, "login", "a", 60010)).toBe(true);
 });
 test("throttle before another provider call and never echo provider details", async () => {
+  process.env.NEXTCHAT_PASSWORD_RECOVERY = "1";
   upstream.mockResolvedValueOnce(
     Response.json({ error: token }, { status: 429 }),
   );
@@ -182,4 +183,81 @@ test("throttle before another provider call and never echo provider details", as
   expect(limited.status).toBe(429);
   expect(limited.headers.get("Retry-After")).toBe("60");
   expect(upstream).toHaveBeenCalledTimes(1);
+});
+
+test("public phone check blocks accounts and configuration even without the proxy", async () => {
+  const valid = ticket(Date.now() + 10000);
+  process.env.PHONE_CHECK_ONLY_BUILD = "1";
+  process.env.NEXTCHAT_PASSWORD_RECOVERY = "1";
+  const headers = {
+    cookie: "nc-access=fixture; nc-refresh=fixture; nc-api=" + valid,
+  };
+  for (const action of [
+    "session",
+    "check",
+    "login",
+    "recover",
+    "reset",
+    "logout",
+  ]) {
+    const response = await send(
+      action,
+      { email: "phone@example.invalid" },
+      headers,
+    );
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({});
+    expect(response.cookies.getAll()).toHaveLength(0);
+  }
+  for (const path of [
+    "/api/account",
+    "/api/config",
+    "/api/webdav/state",
+    "/sharegpt",
+  ]) {
+    expect(proxy(new NextRequest(site + path, { headers })).status).toBe(403);
+  }
+  expect(
+    (await config(new NextRequest(site + "/api/config", { headers }))).status,
+  ).toBe(403);
+  expect(upstream).not.toHaveBeenCalled();
+});
+
+test("recovery is off by default and a request cannot enable it", async () => {
+  for (const action of ["recover", "reset"]) {
+    const response = await send(action, {
+      email: "probe@example.invalid",
+      allowRecovery: true,
+    });
+    expect(response.status).toBe(403);
+  }
+  expect(upstream).not.toHaveBeenCalled();
+});
+
+test("expired access and rejected refresh never return a vault or an API ticket", async () => {
+  upstream
+    .mockResolvedValueOnce(Response.json({}, { status: 401 }))
+    .mockResolvedValueOnce(Response.json({}, { status: 400 }));
+  const r = await send(
+    "session",
+    {},
+    { cookie: "nc-access=expired; nc-refresh=revoked" },
+  );
+  expect(r.status).toBe(401);
+  expect(await r.json()).toEqual({});
+  expect(r.cookies.getAll().every((c) => c.maxAge === 0)).toBe(true);
+  expect(upstream).toHaveBeenCalledTimes(2);
+});
+
+test("only six normalized login attempts per instance reach the mock provider", async () => {
+  upstream.mockImplementation(async () => Response.json({}, { status: 400 }));
+  for (let i = 0; i < 7; i++) {
+    const r = await send("login", {
+      email: i % 2 ? "rate@example.invalid" : " RATE@example.invalid ",
+      password: "fixture",
+    });
+    expect(r.status).toBe(i < 6 ? 401 : 429);
+    if (i === 6) expect(r.headers.get("Retry-After")).toBe("60");
+  }
+  expect(upstream).toHaveBeenCalledTimes(6);
 });

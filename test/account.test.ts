@@ -137,6 +137,7 @@ describe("private accounts", () => {
     for (const c of res.cookies.getAll()) expect(c.maxAge).toBe(0);
   });
   test("recovery verifies OTP and membership before updating the password", async () => {
+    process.env.NEXTCHAT_PASSWORD_RECOVERY = "1";
     respond({}, tokens, user(a), [{ user_id: a }], {}, {});
     expect((await post("recover", { email: credentials.email })).status).toBe(
       200,
@@ -158,6 +159,7 @@ describe("private accounts", () => {
     ]);
   });
   test("no password update for a non-member", async () => {
+    process.env.NEXTCHAT_PASSWORD_RECOVERY = "1";
     respond(tokens, user(b), []);
     expect(
       (await post("reset", { ...credentials, otp: "123456" })).status,

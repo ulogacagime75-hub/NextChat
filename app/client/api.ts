@@ -1,3 +1,4 @@
+import { externalServicesEnabled } from "../account/gateways";
 import { getClientConfig } from "../config/client";
 import {
   ACCESS_CODE_PREFIX,
@@ -189,6 +190,7 @@ export class ClientApi {
   masks() {}
 
   async share(messages: ChatMessage[], avatarUrl: string | null = null) {
+    if (!externalServicesEnabled()) return;
     const msgs = messages
       .map((m) => ({
         from: m.role === "user" ? "human" : "gpt",

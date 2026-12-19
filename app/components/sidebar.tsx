@@ -1,5 +1,6 @@
 import React, { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
+import { CloudControls } from "../account/cloud-controls";
 import { AccountControls } from "../account/controls";
 import styles from "./home.module.scss";
 
@@ -306,6 +307,7 @@ export function SideBar(props: { className?: string }) {
         )}
       </SideBarHeader>
       <AccountControls narrow={shouldNarrow} />
+      <CloudControls narrow={shouldNarrow} />
       <SideBarBody
         onClick={(e) => {
           if (e.target === e.currentTarget) {

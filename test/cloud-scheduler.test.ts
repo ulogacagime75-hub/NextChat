@@ -1,0 +1,87 @@
+/** @jest-environment node */
+import { jest } from "@jest/globals";
+import { SyncError } from "../app/account/cloud";
+import {
+  scheduleCloud,
+  type Outcome,
+  type Progress,
+} from "../app/account/scheduler";
+
+const success = { conflicts: 0, skipped: 0, manual: false, changed: false };
+function fixture() {
+  const run = jest.fn<() => Promise<Outcome>>().mockResolvedValue(success);
+  const report = jest.fn<(p: Progress) => void>();
+  const online = jest.fn(() => true),
+    check = jest.fn();
+  const r = scheduleCloud(run, report, online, check);
+  return { r, run, report, online, check };
+}
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+afterEach(() => {
+  jest.useRealTimers();
+});
+test("coalesce local changes, retry offline edits, and pause without queued network calls", async () => {
+  const { r, run, online, report } = fixture();
+  online.mockReturnValue(false);
+  r.edit();
+  r.edit();
+  await jest.advanceTimersByTimeAsync(2500);
+  expect(run).not.toHaveBeenCalled();
+  expect(report.mock.lastCall?.[0].pending).toBe(true);
+  online.mockReturnValue(true);
+  r.wake();
+  await jest.advanceTimersByTimeAsync(201);
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(report.mock.lastCall?.[0].pending).toBe(false);
+  r.stop();
+  r.edit();
+  r.wake();
+  await jest.advanceTimersByTimeAsync(180000);
+  expect(run).toHaveBeenCalledTimes(1);
+});
+test("no overlaps and one follow-up when user edits during a pending call", async () => {
+  const { r, run } = fixture();
+  let done!: (o: Outcome) => void;
+  run.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        done = resolve;
+      }),
+  );
+  const pending = r.start();
+  r.edit();
+  r.edit();
+  await r.start();
+  expect(run).toHaveBeenCalledTimes(1);
+  done(success);
+  await pending;
+  await jest.advanceTimersByTimeAsync(2500);
+  expect(run).toHaveBeenCalledTimes(2);
+  r.stop();
+});
+test("429 respects cooldown even on reconnect, authorization triggers recheck", async () => {
+  const { r, run, check } = fixture();
+  run
+    .mockRejectedValueOnce(new SyncError(429))
+    .mockRejectedValueOnce(new SyncError(401));
+  await r.start();
+  r.wake();
+  r.edit();
+  await jest.advanceTimersByTimeAsync(59999);
+  expect(run).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(check).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(6000);
+  expect(run).toHaveBeenCalledTimes(3);
+  r.stop();
+});
+test("aborted worker never reports a successful backup after locking", async () => {
+  const { r, report } = fixture();
+  const p = r.start("manual");
+  r.stop();
+  await p;
+  expect(report).toHaveBeenCalledTimes(1);
+  expect(jest.getTimerCount()).toBe(0);
+});

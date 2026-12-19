@@ -22,6 +22,7 @@ import {
   Routes,
   useLocation,
 } from "react-router-dom";
+import { CloudProvider } from "../account/cloud-controls";
 import { SideBar } from "./sidebar";
 import { useAppConfig } from "../store/config";
 import { AuthPage } from "./auth";
@@ -214,7 +215,9 @@ export function Home() {
   return (
     <ErrorBoundary>
       <Router>
-        <Screen />
+        <CloudProvider>
+          <Screen />
+        </CloudProvider>
       </Router>
     </ErrorBoundary>
   );

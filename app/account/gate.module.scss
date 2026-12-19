@@ -108,3 +108,60 @@
     cursor: pointer;
   }
 }
+
+.syncButton,
+.syncPanel button {
+  background: var(--white);
+  color: var(--black);
+  font: 13px/1.5 system-ui;
+  border: 1px solid var(--border-in-light);
+  padding: 8px;
+  border-radius: 10px;
+  cursor: pointer;
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+.syncButton {
+  width: 100%;
+}
+.syncPanel {
+  box-sizing: border-box;
+  width: min(460px, 94vw);
+  max-height: 85dvh;
+  overflow: auto;
+  background: var(--white);
+  color: var(--black);
+  font: 14px/1.6 system-ui;
+  padding: 20px;
+  border: 1px solid var(--border-in-light);
+  border-radius: 18px;
+  overflow-wrap: anywhere;
+  &::backdrop {
+    background: #10272866;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 17px;
+  }
+  button {
+    margin-right: 6px;
+  }
+  button:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+  summary {
+    cursor: pointer;
+    padding: 8px 0;
+  }
+  section {
+    white-space: pre-wrap;
+    max-height: 30dvh;
+    overflow: auto;
+  }
+  p {
+    margin: 8px 0 14px;
+  }
+}

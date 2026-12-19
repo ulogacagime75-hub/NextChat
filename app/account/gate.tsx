@@ -75,6 +75,26 @@ export function AccountGate({
       checking = false,
       uid = "";
     let stamp: string | null = null;
+    let releaseWriter: (() => void) | undefined;
+    // The local chat store is persisted as one snapshot. Two writable tabs
+    // could overwrite each other even when remote revisions are protected.
+    function claimWriter(user: string) {
+      return new Promise<boolean>((resolve, reject) => {
+        void navigator.locks
+          .request("nc-writer:" + user, { ifAvailable: true }, async (held) => {
+            if (!held || disposed || leaving.current) {
+              resolve(false);
+              return;
+            }
+            const done = new Promise<void>((finish) => {
+              releaseWriter = finish;
+            });
+            resolve(true);
+            await done;
+          })
+          .catch(reject);
+      });
+    }
     function changed() {
       if (disposed || leaving.current) return;
       leaving.current = true;
@@ -86,8 +106,10 @@ export function AccountGate({
     }
     function fail() {
       if (leaving.current || disposed) return;
+      if (opened) window.dispatchEvent(new Event("nc-save-draft"));
       opened = false;
       disposed = true;
+      releaseWriter?.();
       lock();
       document.documentElement.style.visibility = "";
       setHome(null);
@@ -137,6 +159,19 @@ export function AccountGate({
           }
           stamp = start;
           uid = identity.id;
+          if (identity.cloud && !(await claimWriter(uid))) {
+            if (!disposed) {
+              setMode("blocked");
+              setInfo(
+                "这个账号已在另一个标签页打开。请关闭原标签页后重新检查。",
+              );
+            }
+            return;
+          }
+          if (disposed || leaving.current || epoch() !== start) {
+            releaseWriter?.();
+            return changed();
+          }
           unlock(identity);
           opened = true;
           setEmail(identity.email);
@@ -166,6 +201,15 @@ export function AccountGate({
     function pageshow(event: PageTransitionEvent) {
       if (event.persisted) changed();
     }
+    function reconnect() {
+      if (disposed && !leaving.current) reload();
+      else if (opened) void check();
+    }
+    function syncDenied() {
+      if (opened) void check();
+    }
+    window.addEventListener("online", reconnect);
+    window.addEventListener("nc-check-account", syncDenied);
     window.addEventListener("storage", storage);
     window.addEventListener(LOCK_EVENT, fail);
     window.addEventListener("pagehide", pagehide);
@@ -177,6 +221,9 @@ export function AccountGate({
     void check();
     return () => {
       disposed = true;
+      releaseWriter?.();
+      window.removeEventListener("online", reconnect);
+      window.removeEventListener("nc-check-account", syncDenied);
       clearInterval(timer);
       window.removeEventListener("storage", storage);
       window.removeEventListener(LOCK_EVENT, fail);

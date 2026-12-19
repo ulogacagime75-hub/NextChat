@@ -8,7 +8,12 @@ export function chatForCloud(session: ChatSession) {
     id: session.id,
     topic: session.topic,
     messages: session.messages.flatMap((m) => {
-      if (m.streaming || m.isError || !["assistant", "user"].includes(m.role))
+      if (
+        m.streaming ||
+        m.isError ||
+        m.isMcpResponse ||
+        !["assistant", "user"].includes(m.role)
+      )
         return [];
       const content =
         typeof m.content === "string"

@@ -4,7 +4,12 @@ import { createStore, get, set, del, clear } from "idb-keyval";
 
 export const LOCK_EVENT = "nc-vault-error";
 export const CHANGE_KEY = "nc:account-change:v1";
-export type Identity = { id: string; email: string; vault: string };
+export type Identity = {
+  id: string;
+  email: string;
+  vault: string;
+  cloud?: boolean;
+};
 
 function createVault(identity: Identity) {
   if (
@@ -112,7 +117,28 @@ function createVault(identity: Identity) {
       if (!locked) await clear(db);
     },
   };
-  return { local, records, close };
+  // Separate authenticated-data domain from local storage and bind every
+  // envelope to the owner, logical session, revision and snapshot type.
+  const cloud = identity.cloud
+    ? {
+        owner: identity.id,
+        active: () => !locked,
+        encrypt(label: string, text: string) {
+          const bytes = seal("cloud:v1:" + label, text);
+          let raw = "";
+          for (let i = 0; i < bytes.length; i += 8192)
+            raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
+          return btoa(raw);
+        },
+        decrypt(label: string, payload: string) {
+          return open(
+            "cloud:v1:" + label,
+            Uint8Array.from(atob(payload), (c) => c.charCodeAt(0)),
+          );
+        },
+      }
+    : undefined;
+  return { local, records, close, cloud };
 }
 
 // A document can open exactly one vault. Switching always creates a new document.
@@ -137,4 +163,8 @@ export function accountStorage() {
       clear: () => {},
     }
   );
+}
+
+export function cloudVault() {
+  return current?.cloud?.active() ? current.cloud : undefined;
 }

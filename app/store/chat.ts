@@ -82,6 +82,7 @@ export interface ChatStat {
 }
 
 export interface ChatSession {
+  cloud?: { key:string; rev:number; hash:string };
   id: string;
   topic: string;
 
@@ -101,7 +102,7 @@ export const BOT_HELLO: ChatMessage = createMessage({
   content: Locale.Store.BotHello,
 });
 
-function createEmptySession(): ChatSession {
+export function createEmptySession(): ChatSession {
   return {
     id: nanoid(),
     topic: DEFAULT_TOPIC,
@@ -224,6 +225,7 @@ async function getMcpSystemPrompt(accessCode: string): Promise<string> {
 }
 
 const DEFAULT_CHAT_STATE = {
+  hiddenCloudIds: [] as string[],
   sessions: [createEmptySession()],
   currentSessionIndex: 0,
   lastInput: "",
@@ -267,7 +269,8 @@ export const useChatStore = createPersistStore(
       },
 
       clearSessions() {
-        set(() => ({
+        set((state) => ({
+          hiddenCloudIds: [...new Set([...state.hiddenCloudIds, ...state.sessions.map(s=>s.cloud?.key??s.id)])],
           sessions: [createEmptySession()],
           currentSessionIndex: 0,
         }));
@@ -355,12 +358,8 @@ export const useChatStore = createPersistStore(
         }
 
         // for undo delete action
-        const restoreState = {
-          currentSessionIndex: get().currentSessionIndex,
-          sessions: get().sessions.slice(),
-        };
-
         set(() => ({
+          hiddenCloudIds: [...new Set([...get().hiddenCloudIds, deletedSession.cloud?.key??deletedSession.id])],
           currentSessionIndex: nextIndex,
           sessions,
         }));
@@ -370,7 +369,14 @@ export const useChatStore = createPersistStore(
           {
             text: Locale.Home.Revert,
             onClick() {
-              set(() => restoreState);
+              // Restore only the deleted session. Preserve newer edits and downloads.
+              const now=get();
+              if(now.sessions.some(s=>s.id===deletedSession.id)) return;
+              const restored=now.sessions.slice();
+              restored.splice(index,0,deletedSession);
+              const key=deletedSession.cloud?.key??deletedSession.id;
+              set(()=>({sessions:restored,currentSessionIndex:index,
+                hiddenCloudIds:now.hiddenCloudIds.filter(id=>id!==key)}));
             },
           },
           5000,

@@ -167,6 +167,26 @@ try {
   await login(a, sa);
   assert.equal(await count("select * from nc_versions"), 0);
   await denied(add, [13, "auto"]);
+  await db.exec("reset role");
+  // Removing membership must not be blocked by a chat FK or destroy history.
+  await sql("delete from nc_members where user_id=$1", [b]);
+  await login(b, sb);
+  assert.equal(await count("select * from nc_versions"), 0);
+  await denied(add, [2, "auto"]);
+  await db.exec("reset role");
+  await sql("insert into nc_members values (2,$1)", [b]);
+  await login(b, sb);
+  assert.equal(await count("select * from nc_versions"), 1);
+  // 93 large snapshots fit in the payload budget, the next one must not.
+  await sql(
+    "insert into nc_versions(id,rev,kind,payload) select 'large-'||i,1,'auto',repeat('a',720000) from generate_series(1,93) i",
+  );
+  await denied(
+    "insert into nc_versions(id,rev,kind,payload) values ('overflow',1,'auto',repeat('a',720000))",
+    [],
+    "PT413",
+  );
+  assert.equal(await count("select id from nc_versions"), 94);
   console.log(
     "PASS immutable encrypted revisions, CAS, retention, invalid insert rollback, membership and RLS",
   );

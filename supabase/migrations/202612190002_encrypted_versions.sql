@@ -1,7 +1,7 @@
 -- Pending approval. Requires 202612190001. No migration of old rows.
 begin;
 create table public.nc_versions (
-  user_id uuid not null default auth.uid() references public.nc_members(user_id) on delete restrict,
+  user_id uuid not null default auth.uid() references auth.users(id) on delete restrict,
   id text not null check(id ~ '^[A-Za-z0-9_-]{1,128}$'),
   rev integer not null check(rev > 0),
   kind text not null check(kind in ('auto','manual')),

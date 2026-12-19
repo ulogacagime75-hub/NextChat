@@ -54,3 +54,19 @@ test("A/B sessions and queue survive switches without touching the legacy DB", a
   expect(await get(name, legacy)).toBe("legacy");
   restored.vault.lock();
 });
+test("invalid persisted JSON cannot trigger a write of empty defaults", async () => {
+  const a = await open(4);
+  const key = "store:broken";
+  await a.vault.privateRecords()!.write(key, "not-valid-json");
+  const { createPersistStore } = await import("../app/utils/store");
+  const store = createPersistStore({ sessions: [] as string[] }, () => ({}), {
+    name: "broken",
+  });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(store.getState()._hasHydrated).toBe(false);
+  const reopened = await open(4);
+  expect(await reopened.vault.privateRecords()!.read(key)).toBe(
+    "not-valid-json",
+  );
+  reopened.vault.lock();
+});

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { LOCK_EVENT, lock } from "../account/vault";
 import { combine, persist, createJSONStorage } from "zustand/middleware";
 import { Updater } from "../typing";
 import { deepClone } from "./clone";
@@ -38,7 +39,16 @@ export function createPersistStore<T extends object, M>(
   const oldOonRehydrateStorage = persistOptions?.onRehydrateStorage;
   persistOptions.onRehydrateStorage = (state) => {
     oldOonRehydrateStorage?.(state);
-    return () => state.setHasHydrated(true);
+    return (_loaded, error) => {
+      // Never persist an empty default over unreadable encrypted state.
+      if (error || !_loaded) {
+        lock();
+        if (typeof window !== "undefined")
+          window.dispatchEvent(new Event(LOCK_EVENT));
+        return;
+      }
+      state.setHasHydrated(true);
+    };
   };
 
   return create(

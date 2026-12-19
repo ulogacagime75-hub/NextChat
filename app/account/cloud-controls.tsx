@@ -228,7 +228,7 @@ export function CloudControls({ narrow }: { narrow: boolean }) {
         </p>
         <p>
           删除只在本机隐藏。每个会话保留最近 6 个自动版本和 2
-          个手动版本。空白、未完成或过长的会话不会覆盖云端。
+          个手动版本。空白、未完成、过长或检测到疑似凭据的会话会跳过。
         </p>
         <button
           onClick={() => {

@@ -174,6 +174,18 @@ export async function synchronize(
     skipped = 0,
     manual = false,
     changed = false;
+  let damaged = false;
+  async function download(id: string, rev: number) {
+    try {
+      return await readVersion(box, send, id, rev);
+    } catch (e) {
+      guard();
+      // One corrupt version must not block other chats, nor be overwritten.
+      if (!(e instanceof SyncError) || e.status !== 422) throw e;
+      damaged = true;
+      return null;
+    }
+  }
   const snapshot = local.sessions().slice();
   for (const s of snapshot) {
     const id = keyFor(s);
@@ -195,6 +207,16 @@ export async function synchronize(
     try {
       raw = canonical(data);
     } catch {
+      skipped++;
+      continue;
+    }
+    // Also hold back an entire chat containing recognizable credentials
+    // typed into free text. Never edit the original, even on a false positive.
+    if (
+      /(?:\b(?:sk-|sb_secret_|sb_publishable_|ghp_|github_pat_)[a-z0-9_-]{12,}|\bBearer\s+[a-z0-9_.-]{12,}|\beyJ[a-z0-9_-]{10,}\.[a-z0-9_-]+\.|(?:API[_ -]?KEY|NEXTCHAT_VAULT_SECRET|PASSWORD|ACCESS[_ -]?TOKEN)\s*[:=]\s*\S{5,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/i.test(
+        raw,
+      )
+    ) {
       skipped++;
       continue;
     }
@@ -226,7 +248,8 @@ export async function synchronize(
     }
     const pin = manualId === s.id;
     if (rev > (base?.rev ?? 0)) {
-      const other = await readVersion(box, send, id, rev);
+      const other = await download(id, rev);
+      if (!other) continue;
       const otherHash = await digest(canonical(other));
       if (!current()) {
         changed = true;
@@ -310,7 +333,8 @@ export async function synchronize(
   for (const [id, rev] of remote) {
     guard();
     if (seen.has(id) || local.hidden().includes(id)) continue;
-    const data = await readVersion(box, send, id, rev);
+    const data = await download(id, rev);
+    if (!data) continue;
     const hash = await digest(canonical(data));
     guard();
     if (
@@ -323,5 +347,6 @@ export async function synchronize(
       { ...restored(local.fresh, data), cloud: { key: id, rev, hash } },
     ]);
   }
+  if (damaged) throw new SyncError(422);
   return { conflicts, skipped, manual, changed };
 }

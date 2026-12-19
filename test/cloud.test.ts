@@ -269,3 +269,27 @@ test("pagination over 100 sessions and no orphan upload on missing cloud head", 
   expect((await y.pull(send)).skipped).toBe(102);
   expect(rows).toHaveLength(0);
 });
+test("an unreadable version cannot overwrite local data or block unrelated chats", async () => {
+  const x = await device(),
+    y = await device(),
+    { send, rows } = server();
+  x.state.apply([chat("a"), chat("b")]);
+  await x.pull(send);
+  rows[0].payload = "a".repeat(120);
+  await expect(y.pull(send)).rejects.toMatchObject({ status: 422 });
+  expect(y.state.sessions().map((s) => s.cloud?.key)).toEqual(["b"]);
+  expect(rows).toHaveLength(2);
+});
+test("suspicious credentials in free text or title leave the entire session local", async () => {
+  const x = await device(),
+    { send, rows } = server();
+  const item = chat("a", "API_KEY=example_only_value");
+  x.state.apply([
+    item,
+    { ...chat("b"), topic: "Bearer synthetic_fixture_only" },
+    chat("allowed"),
+  ]);
+  expect((await x.pull(send)).skipped).toBe(2);
+  expect(rows.map((r) => r.id)).toEqual(["allowed"]);
+  expect(x.first().messages[0].content).toBe("API_KEY=example_only_value");
+});

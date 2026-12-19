@@ -1,10 +1,24 @@
 import {
   passwordRecoveryEnabled,
   phoneOnly,
-  trustedOrigin,
+  syncEnabled,
 } from "../../account/site";
-import { allowAttempt, readAccountBody } from "../../account/limits";
-import { NextRequest, NextResponse } from "next/server";
+import {
+  reply,
+  limited,
+  call,
+  member,
+  TooMany,
+  Denied,
+  type User,
+  validRequest,
+} from "../../account/auth-server";
+import {
+  allowSession,
+  allowAttempt,
+  readAccountBody,
+} from "../../account/limits";
+import { NextRequest } from "next/server";
 import { settings, derive, type Config } from "../../account/server";
 
 export const runtime = "nodejs";
@@ -13,23 +27,8 @@ type Tokens = {
   refresh_token: string;
   expires_in: number;
 };
-type User = {
-  id: string;
-  email: string;
-  email_confirmed_at?: string;
-  is_anonymous?: boolean;
-};
 const route = "/api/account";
 const options = { httpOnly: true, secure: true, sameSite: "strict" as const };
-function reply(status: number, body: object = {}) {
-  return NextResponse.json(body, {
-    status,
-    headers: {
-      "Cache-Control": "private, no-store",
-      "Referrer-Policy": "no-referrer",
-    },
-  });
-}
 function clear(status: number) {
   const res = reply(status);
   for (const name of ["nc-access", "nc-refresh", "nc-api"])
@@ -40,69 +39,12 @@ function clear(status: number) {
     });
   return res;
 }
-class Denied extends Error {}
-class TooMany extends Error {}
-function limited() {
-  const response = reply(429);
-  response.headers.set("Retry-After", "60");
-  return response;
-}
-async function call<T>(
-  cfg: Config,
-  path: string,
-  method: string,
-  token?: string,
-  data?: object,
-): Promise<T> {
-  const res = await fetch(cfg.origin + path, {
-    method,
-    headers: {
-      apikey: cfg.key,
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: "Bearer " + token } : {}),
-    },
-    body: data ? JSON.stringify(data) : undefined,
-    cache: "no-store",
-    redirect: "error",
-    signal: AbortSignal.timeout(10000),
-  });
-  if (!res.ok) {
-    if (res.status === 429) throw new TooMany();
-    if ([400, 401, 403, 422].includes(res.status)) throw new Denied();
-    throw new Error("Auth unavailable");
-  }
-  if (
-    res.status === 204 ||
-    path.startsWith("/auth/v1/logout") ||
-    path === "/auth/v1/recover" ||
-    method === "PUT"
-  )
-    return undefined as T;
-  return await res.json();
-}
-async function member(cfg: Config, access: string) {
-  const user = await call<User>(cfg, "/auth/v1/user", "GET", access);
-  if (
-    !user.email_confirmed_at ||
-    !user.email ||
-    user.is_anonymous !== false ||
-    !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(user.id)
-  )
-    throw new Denied();
-  const rows = await call<{ user_id: string }[]>(
-    cfg,
-    "/rest/v1/nc_members?select=user_id&user_id=eq." + user.id,
-    "GET",
-    access,
-  );
-  if (rows.length !== 1 || rows[0].user_id !== user.id) throw new Denied();
-  return user;
-}
 function issue(cfg: Config, user: User, unlock: boolean, tokens?: Tokens) {
   const id = user.id,
     stamp = id + "." + (Date.now() + 300000);
   const res = reply(200, {
     id,
+    ...(unlock && syncEnabled() && { cloud: true }),
     ...(unlock && { email: user.email, vault: derive(cfg, "vault:v1:" + id) }),
   });
   res.cookies.set("nc-api", stamp + "." + derive(cfg, "api:" + stamp), {
@@ -126,17 +68,7 @@ function issue(cfg: Config, user: User, unlock: boolean, tokens?: Tokens) {
 }
 export async function POST(req: NextRequest) {
   if (phoneOnly()) return reply(403);
-  const origin = req.headers.get("origin");
-  if (
-    !origin ||
-    !trustedOrigin(origin, req.headers.get("host")) ||
-    req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !==
-      "application/json" ||
-    req.headers.get("x-nextchat-account") !== "1" ||
-    (req.headers.has("sec-fetch-site") &&
-      req.headers.get("sec-fetch-site") !== "same-origin")
-  )
-    return reply(403);
+  if (!validRequest(req)) return reply(403);
   const body = await readAccountBody(req);
   const action = body?.action;
   if (
@@ -180,6 +112,11 @@ export async function POST(req: NextRequest) {
   if (!cfg) return reply(503, { unconfigured: true });
   try {
     if (action === "session" || action === "check") {
+      if (
+        (access || refresh) &&
+        !allowSession(cfg, "session", access || refresh || "")
+      )
+        return limited();
       const unlock = action === "session";
       if (access) {
         try {

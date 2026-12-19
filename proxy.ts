@@ -1,11 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { phoneOnly } from "./app/account/site";
+import { phoneOnly, syncEnabled } from "./app/account/site";
 import { ticketValid } from "./app/account/server";
 import { unavailable } from "./app/account/gateways";
 
 export function proxy(request: NextRequest) {
   if (phoneOnly()) return unavailable();
   const path = request.nextUrl.pathname;
+  if (
+    path === "/api/account/sync" &&
+    request.method === "POST" &&
+    syncEnabled()
+  )
+    return NextResponse.next();
   if (path === "/api/account") return NextResponse.next();
   if (path !== "/api/config") return unavailable();
   // This short-lived ticket is only for non-private UI settings. Never use

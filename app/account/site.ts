@@ -26,3 +26,7 @@ export function trustedOrigin(origin: string, host: string | null) {
     return false;
   }
 }
+
+export function syncEnabled() {
+  return !phoneOnly() && process.env.NEXTCHAT_CLOUD_SYNC === "1";
+}

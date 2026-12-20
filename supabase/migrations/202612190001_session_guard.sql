@@ -23,9 +23,9 @@ language sql stable security definer set search_path = '' as $$
     select 1 from auth.sessions s
     where s.user_id = auth.uid()
       and s.id = nullif(auth.jwt()->>'session_id','')::uuid
-      and (s.not_after is null or s.not_after > now())
+      and (s.not_after is null or s.not_after > clock_timestamp())
       and auth.jwt()->>'is_anonymous' = 'false'
-      and (auth.jwt()->>'exp')::bigint > extract(epoch from now())
+      and (auth.jwt()->>'exp')::bigint > extract(epoch from clock_timestamp())
   )
 $$;
 revoke all on function nc_private.session_active() from public, anon, authenticated;

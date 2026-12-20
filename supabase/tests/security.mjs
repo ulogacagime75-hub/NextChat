@@ -1,8 +1,8 @@
 // Offline only. Do not point this harness at a hosted database.
-import { PGlite } from "@electric-sql/pglite";
+import { native, sha, storeSql, sign } from "./native.mjs";
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
-const db = new PGlite();
+const db = await native();
 const sql = (s, p = []) => db.query(s, p);
 const migration = async (file) =>
   db.exec(
@@ -14,9 +14,9 @@ const migration = async (file) =>
 const [a, b, c, sa, sb, sc] = [1, 2, 3, 4, 5, 6].map(
   (i) => "00000000-0000-4000-8000-00000000000" + i,
 );
-const login = async (id, sid, extra = {}) => {
-  await db.exec("reset role; set role " + (id ? "authenticated" : "anon"));
-  await sql("select set_config('request.jwt.claims',$1,false)", [
+const login = async (id, sid, extra = {}, conn = db) => {
+  await conn.query("reset role; set role " + (id ? "authenticated" : "anon"));
+  await conn.query("select set_config('request.jwt.claims',$1,false)", [
     JSON.stringify({
       sub: id,
       session_id: sid,
@@ -31,8 +31,7 @@ const denied = async (s, p = [], code = "42501") =>
   assert.rejects(sql(s, p), (e) => e.code === code);
 try {
   await db.exec(`
- create role anon nologin;
- create role authenticated nologin;
+
  create schema auth;
  grant usage on schema auth to anon,authenticated;
  create table auth.users(id uuid primary key);
@@ -109,86 +108,238 @@ try {
     "PASS local trigger, grants, expiry, revoked, missing and cross-user sessions",
   );
   await migration("202612190002_encrypted_versions");
-  const add =
-    "insert into nc_versions(id,rev,kind,payload) values ('same',$1,$2,repeat('a',120))";
-  for (const [id, sid, other] of [
-    [a, sa, b],
-    [b, sb, a],
-  ]) {
-    await login(id, sid);
-    assert.equal(await count("select * from nc_heads('')"), 0);
-    await sql(add, [1, "auto"]);
-    await denied(add, [1, "auto"], "23505");
-    await denied(add, [3, "auto"], "23505");
-    await denied(
-      "insert into nc_versions(user_id,id,rev,kind,payload) values ($1,'other',1,'auto',repeat('a',120))",
-      [other],
+  const key = (await sql("select secret from nc_private.signer")).rows[0]
+    .secret;
+  const stage = (
+    user = a,
+    sid = sa,
+    id = "same",
+    value = "a".repeat(120),
+    pin,
+  ) => sign(key, user, sid, id, 0, "stage", "", [sha(value)], [value], pin);
+  const publish = (
+    rev,
+    kind = "auto",
+    user = a,
+    sid = sa,
+    id = "same",
+    value = "a".repeat(120),
+    pin,
+  ) =>
+    sign(
+      key,
+      user,
+      sid,
+      id,
+      rev,
+      kind,
+      "m".repeat(180),
+      [sha(value)],
+      [sha(value)],
+      pin,
     );
+  const call = (args, conn = db) => conn.query(storeSql, args);
+  const heads = async () => (await sql("select * from nc_heads('')")).rows;
+  for (const [u, s] of [
+    [a, sa],
+    [b, sb],
+  ]) {
+    await login(u, s);
+    await denied("select * from nc_private.signer");
+    await denied("insert into nc_versions default values");
+    await denied("insert into nc_chunks default values");
     await denied("delete from nc_versions");
-    await denied("update nc_versions set rev=2");
+    await denied("update nc_chunks set payload='x'");
+    await call(stage(u, s));
+    assert.deepEqual(await heads(), []);
+    await call(publish(1, "auto", u, s));
+    assert.deepEqual(await heads(), [{ id: "same", rev: 1 }]);
     assert.deepEqual(
-      (await sql("select distinct user_id from nc_versions")).rows,
-      [{ user_id: id }],
+      (await sql("select distinct user_id from nc_chunks")).rows,
+      [{ user_id: u }],
     );
   }
+  await denied(storeSql, publish(2));
   await login(a, sa);
-  for (let rev = 2; rev <= 12; rev++)
-    await sql(add, [rev, rev % 3 === 0 ? "manual" : "auto"]);
-  assert.equal(await count("select * from nc_versions where kind='auto'"), 6);
-  assert.equal(await count("select * from nc_versions where kind='manual'"), 2);
+  for (const [i, value] of [
+    [0, "unrelated"],
+    [1, 3],
+    [2, "manual"],
+    [3, "x".repeat(180)],
+    [4, [sha("other")]],
+    [5, [sha("other")]],
+    [8, "0".repeat(64)],
+  ]) {
+    const change = publish(2);
+    change[i] = value;
+    await denied(storeSql, change);
+  }
   await denied(
-    "insert into nc_versions(id,rev,kind,payload) values ('same',13,'auto','invalid')",
-    [],
-    "23514",
+    storeSql,
+    publish(2, "auto", a, sa, "same", "x".repeat(120)),
+    "PT422",
   );
-  assert.equal(await count("select * from nc_versions"), 8);
-  assert.deepEqual((await sql("select * from nc_heads('')")).rows, [
-    { id: "same", rev: 12 },
-  ]);
-  assert.equal(await count("select * from nc_heads('same')"), 0);
-  await login(b, sb);
-  assert.equal(await count("select * from nc_versions"), 1);
-  for (const [id, sid, flags] of [
+  await denied(
+    storeSql,
+    publish(2, "auto", a, sa, "same", undefined, sha("wrong")),
+    "PT422",
+  );
+  await denied(
+    storeSql,
+    sign(
+      key,
+      a,
+      sa,
+      "same",
+      2,
+      "auto",
+      "m".repeat(180),
+      [sha("a".repeat(120))],
+      [sha("wrong bytes")],
+    ),
+    "PT422",
+  );
+  await denied(
+    storeSql,
+    sign(
+      key,
+      a,
+      sa,
+      "same",
+      2,
+      "auto",
+      "m".repeat(180),
+      [sha("a")],
+      [sha("a")],
+      sha("pin"),
+      Math.floor(Date.now() / 1000) - 5,
+    ),
+  );
+  await denied(storeSql, publish(3), "23505");
+  for (let i = 2; i <= 12; i++)
+    await call(publish(i, i % 3 === 0 ? "manual" : "auto"));
+  const versions = async () =>
+    (await sql("select rev,kind from nc_versions order by rev")).rows;
+  const prior = await versions();
+  assert.equal(prior.filter((v) => v.kind === "manual").length, 2);
+  assert.equal(prior.filter((v) => v.kind === "auto").length, 6);
+  await sql("begin");
+  await call(publish(13));
+  await sql("rollback");
+  assert.deepEqual(await versions(), prior);
+  const peer = await db.connectPeer(),
+    admin = await db.connectPeer();
+  await login(a, sa, {}, peer);
+  async function blocked() {
+    for (let i = 0; i < 100; i++) {
+      const r = await admin.query(
+        "select cardinality(pg_blocking_pids($1)) as n",
+        [peer.processID],
+      );
+      if (r.rows[0].n) return;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw Error("expected a real blocked writer");
+  }
+  await sql("begin");
+  await call(publish(13));
+  const race = assert.rejects(
+    call(publish(13), peer),
+    (e) => e.code === "23505",
+  );
+  await blocked();
+  await sql("commit");
+  await race;
+  assert.deepEqual(await heads(), [{ id: "same", rev: 13 }]);
+  await sql("begin");
+  await call(publish(14));
+  const retry = call(publish(14), peer);
+  await blocked();
+  await sql("rollback");
+  await retry;
+  assert.deepEqual(await heads(), [{ id: "same", rev: 14 }]);
+  await sql("begin");
+  await sql(
+    "select pg_advisory_xact_lock(hashtextextended(auth.uid()::text,0))",
+  );
+  const revoked = assert.rejects(
+    call(publish(15), peer),
+    (e) => e.code === "42501",
+  );
+  await blocked();
+  await admin.query("delete from auth.sessions where id=$1", [sa]);
+  await sql("commit");
+  await revoked;
+  assert.deepEqual(await heads(), []);
+  assert.equal(await count("select * from nc_chunks"), 0);
+  await admin.query("insert into auth.sessions values ($1,$2,null)", [sa, a]);
+  assert.deepEqual(await heads(), [{ id: "same", rev: 14 }]);
+  for (const [u, s, extra] of [
     [c, sc],
     [a, sb],
     [a, sa, { exp: 1 }],
-    [b, sb, { is_anonymous: true }],
+    [a, sa, { is_anonymous: true }],
   ]) {
-    await login(id, sid, flags);
-    assert.equal(await count("select * from nc_versions"), 0);
-    await denied(add, [1, "auto"]);
+    await login(u, s, extra);
+    assert.deepEqual(await heads(), []);
+    await denied(storeSql, stage(u, s));
   }
   await login(null);
-  await denied("select * from nc_heads('')");
-  await denied("select * from nc_versions");
-  await denied(add, [1, "auto"]);
-  await db.exec("reset role");
-  await sql("delete from auth.sessions where id=$1", [sa]);
-  await login(a, sa);
-  assert.equal(await count("select * from nc_versions"), 0);
-  await denied(add, [13, "auto"]);
-  await db.exec("reset role");
-  // Removing membership must not be blocked by a chat FK or destroy history.
-  await sql("delete from nc_members where user_id=$1", [b]);
+  await denied("select * from nc_chunks");
+  await denied(storeSql, publish(15));
   await login(b, sb);
-  assert.equal(await count("select * from nc_versions"), 0);
-  await denied(add, [2, "auto"]);
-  await db.exec("reset role");
-  await sql("insert into nc_members values (2,$1)", [b]);
-  await login(b, sb);
-  assert.equal(await count("select * from nc_versions"), 1);
-  // 93 large snapshots fit in the payload budget, the next one must not.
-  await sql(
-    "insert into nc_versions(id,rev,kind,payload) select 'large-'||i,1,'auto',repeat('a',720000) from generate_series(1,93) i",
-  );
-  await denied(
-    "insert into nc_versions(id,rev,kind,payload) values ('overflow',1,'auto',repeat('a',720000))",
-    [],
-    "PT413",
-  );
-  assert.equal(await count("select id from nc_versions"), 94);
+  await admin.query("delete from nc_members where user_id=$1", [b]);
+  assert.deepEqual(await heads(), []);
+  await denied(storeSql, stage(b, sb));
+  await admin.query("insert into nc_members values (2,$1)", [b]);
+  assert.deepEqual(await heads(), [{ id: "same", rev: 1 }]);
   console.log(
-    "PASS immutable encrypted revisions, CAS, retention, invalid insert rollback, membership and RLS",
+    "PASS real two-connection blocking, CAS, rollback, revoke while queued, forged proofs, pin, RLS and retention",
+  );
+  // Full-size budgets with synthetic large payloads and independent clients.
+  await login(a, sa);
+  const large = "Z".repeat(349500);
+  const before = await versions();
+  for (let i = 0; i < 190; i++) {
+    const id = "large" + i;
+    await call(stage(a, sa, id, large));
+    await call(publish(1, "auto", a, sa, id, large));
+  }
+  await call(stage(a, sa, "same", large));
+  await call(stage(a, sa, "last", large));
+  await sql("begin");
+  await call(publish(1, "auto", a, sa, "last", large));
+  const overflow = assert.rejects(
+    call(publish(15, "auto", a, sa, "same", large), peer),
+    (e) => e.code === "PT413",
+  );
+  await blocked();
+  await sql("commit");
+  await overflow;
+  assert.deepEqual(
+    (await sql("select rev,kind from nc_versions where id='same' order by rev"))
+      .rows,
+    before,
+  );
+  assert.equal(await count("select from nc_chunks where id='same'"), 2);
+  for (let i = 0; i < 34; i++) await call(stage(a, sa, "pending" + i, large));
+  await denied(storeSql, stage(a, sa, "overflow", large), "PT413");
+  assert.equal(await count("select from nc_versions"), 199);
+  await admin.query(
+    "update nc_chunks set staged_at=now()-interval '25 hours' where user_id=$1",
+    [a],
+  );
+  await call(stage(a, sa, "new", large));
+  assert.equal(
+    await count("select from nc_chunks where id like 'pending%'"),
+    0,
+  );
+  assert.equal(await count("select from nc_chunks where id='same'"), 1);
+  await login(b, sb);
+  await call(stage(b, sb, "independent", large));
+  await call(publish(1, "auto", b, sb, "independent", large));
+  console.log(
+    "PASS 64 MiB quota failure rolls back pruning, 12 MiB pending quota, separate account budgets",
   );
 } finally {
   await db.close();

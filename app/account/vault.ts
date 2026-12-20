@@ -1,3 +1,4 @@
+import { tagFor } from "./chunks";
 import { xchacha20poly1305 } from "@noble/ciphers/chacha";
 import { hexToBytes } from "@noble/ciphers/utils";
 import { createStore, get, set, del, clear } from "idb-keyval";
@@ -53,7 +54,9 @@ function createVault(identity: Identity) {
       data.subarray(0, 24),
       encoder.encode(prefix + name),
     ).decrypt(data.subarray(24));
-    return new TextDecoder().decode(decrypted);
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      decrypted,
+    );
   }
   const local = {
     getItem(name: string) {
@@ -122,6 +125,10 @@ function createVault(identity: Identity) {
   const cloud = identity.cloud
     ? {
         owner: identity.id,
+        async tag(id: string, text: string) {
+          if (locked) throw Error("Locked");
+          return tagFor(key, identity.id, id, text);
+        },
         active: () => !locked,
         encrypt(label: string, text: string) {
           const bytes = seal("cloud:v1:" + label, text);

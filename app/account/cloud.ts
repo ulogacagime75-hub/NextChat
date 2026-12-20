@@ -5,21 +5,32 @@ import {
   validRev,
   validKind,
   validPayload,
-  maxPayload,
+  maxBytes,
+  validTag,
+  type Piece,
   type Version,
   type Kind,
   type Operation,
 } from "./protocol";
+import {
+  SyncError,
+  canonical,
+  requireValid,
+  digest,
+  label,
+  splitChat,
+  parseManifest,
+  reassemble,
+  chunkLabel,
+  groups,
+  openPart,
+} from "./chunks";
+export { SyncError } from "./chunks";
 import type { cloudVault } from "./vault";
 
 export type CryptoBox = NonNullable<ReturnType<typeof cloudVault>>;
 export type TextChat = ReturnType<typeof chatForCloud>;
 export type Transport = (op: Operation) => Promise<unknown[]>;
-export class SyncError extends Error {
-  constructor(readonly status: number) {
-    super("Cloud unavailable");
-  }
-}
 export function transport(box: CryptoBox, signal: AbortSignal): Transport {
   return async (job) => {
     if (!box.active() || signal.aborted) throw new SyncError(401);
@@ -51,47 +62,13 @@ export function transport(box: CryptoBox, signal: AbortSignal): Transport {
     }
   };
 }
-function requireValid(value: unknown): asserts value {
-  if (!value) throw new SyncError(422);
-}
 export const keyFor = (s: ChatSession) => s.cloud?.key ?? s.id;
-const encoder = new TextEncoder();
-async function digest(text: string) {
-  const bytes = await crypto.subtle.digest("SHA-256", encoder.encode(text));
-  return Array.from(new Uint8Array(bytes), (n) =>
-    n.toString(16).padStart(2, "0"),
-  ).join("");
-}
-function canonical(chat: TextChat) {
-  requireValid(
-    validId(chat.id) &&
-      typeof chat.topic === "string" &&
-      Array.isArray(chat.messages) &&
-      chat.messages.length,
-  );
-  const ids = new Set<string>();
-  const messages = chat.messages.map(({ id, role, date, content }) => {
-    requireValid(
-      validId(id) &&
-        !ids.has(id) &&
-        (role === "user" || role === "assistant") &&
-        typeof content === "string" &&
-        content.length &&
-        typeof date === "string",
-    );
-    ids.add(id);
-    return { id, role, date, content };
-  });
-  return JSON.stringify({ id: chat.id, topic: chat.topic, messages });
-}
-function label(id: string, rev: number, kind: Kind) {
-  return [id, rev, kind].join(":");
-}
 export async function readVersion(
   box: CryptoBox,
   send: Transport,
   id: string,
   rev: number,
+  localRaw?: string,
 ) {
   const rows = await send({ op: "read", id, rev });
   if (rows.length === 0) throw new SyncError(409);
@@ -103,14 +80,75 @@ export async function readVersion(
       validKind(entry.kind) &&
       validPayload(entry.payload),
   );
+  let manifest;
   try {
-    const raw = box.decrypt(label(id, rev, entry.kind), entry.payload);
-    const chat = JSON.parse(raw) as TextChat;
-    requireValid(chat.id === id && canonical(chat) === raw);
-    return chat;
+    manifest = parseManifest(
+      box.decrypt(label(id, rev, entry.kind), entry.payload),
+    );
   } catch {
     throw new SyncError(422);
   }
+  const parts = new Map<string, string>();
+  if (localRaw && new TextEncoder().encode(localRaw).length <= maxBytes) {
+    for (const [tag, text] of (await splitChat(box, id, localRaw)).unique)
+      if (manifest.tags.includes(tag)) parts.set(tag, text);
+  }
+  const needed = [...new Set(manifest.tags)].filter((tag) => !parts.has(tag));
+  for (const tags of groups(needed)) {
+    const fetched = (await send({ op: "parts", id, tags })) as Piece[];
+    requireValid(fetched.length === tags.length);
+    for (const piece of fetched) {
+      requireValid(tags.includes(piece.tag) && !parts.has(piece.tag));
+      parts.set(piece.tag, await openPart(box, id, piece));
+    }
+  }
+  requireValid(box.active());
+  return reassemble(id, manifest, parts);
+}
+
+async function upload(
+  box: CryptoBox,
+  send: Transport,
+  id: string,
+  rev: number,
+  kind: Kind,
+  raw: string,
+  hash: string,
+  current: () => boolean,
+) {
+  const { unique, tags } = await splitChat(box, id, raw);
+  const present = (await send({
+    op: "find",
+    id,
+    tags: [...unique.keys()],
+  })) as { tag: string }[];
+  for (const row of present) {
+    requireValid(validTag(row.tag) && unique.has(row.tag));
+    unique.delete(row.tag);
+  }
+  for (const group of groups([...unique])) {
+    if (!current()) return false;
+    const pieces = group.map(([tag, text]) => ({
+      tag,
+      payload: box.encrypt(chunkLabel(id, tag), text),
+    }));
+    await send({ op: "stage", id, pieces });
+  }
+  if (!current()) return false;
+  const payload = box.encrypt(
+    label(id, rev, kind),
+    JSON.stringify({
+      v: 2,
+      bytes: new TextEncoder().encode(raw).length,
+      hash,
+      tags,
+    }),
+  );
+  requireValid(validPayload(payload));
+  const result = await send({ op: "write", id, rev, kind, payload });
+  const ack = result[0] as Record<string, unknown>;
+  requireValid(result.length === 1 && ack?.id === id && ack.rev === rev);
+  return true;
 }
 export async function history(send: Transport, id: string) {
   const rows = await send({ op: "history", id });
@@ -175,9 +213,9 @@ export async function synchronize(
     manual = false,
     changed = false;
   let damaged = false;
-  async function download(id: string, rev: number) {
+  async function download(id: string, rev: number, localRaw?: string) {
     try {
-      return await readVersion(box, send, id, rev);
+      return await readVersion(box, send, id, rev, localRaw);
     } catch (e) {
       guard();
       // One corrupt version must not block other chats, nor be overwritten.
@@ -248,7 +286,7 @@ export async function synchronize(
     }
     const pin = manualId === s.id;
     if (rev > (base?.rev ?? 0)) {
-      const other = await download(id, rev);
+      const other = await download(id, rev, raw);
       if (!other) continue;
       const otherHash = await digest(canonical(other));
       if (!current()) {
@@ -305,17 +343,16 @@ export async function synchronize(
       continue;
     }
     if (!pin && base?.hash === hash) continue;
-    if (encoder.encode(raw).length + 40 > (maxPayload * 3) / 4) {
+    if (new TextEncoder().encode(raw).length > maxBytes) {
       skipped++;
       continue;
     }
     const kind = pin ? "manual" : "auto",
       next = rev + 1;
-    const payload = box.encrypt(label(id, next, kind), raw);
-    requireValid(validPayload(payload));
-    const result = await send({ op: "write", id, rev: next, kind, payload });
-    const ack = result[0] as Record<string, unknown>;
-    requireValid(result.length === 1 && ack?.id === id && ack.rev === next);
+    if (!(await upload(box, send, id, next, kind, raw, hash, current))) {
+      changed = true;
+      continue;
+    }
     if (pin) manual = true;
     // A new edit during upload remains dirty against the acknowledged base.
     guard();

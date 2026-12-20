@@ -56,6 +56,7 @@ function chat(id = "one", text = "第一条") {
 }
 function server() {
   const rows: Envelope[] = [];
+  const chunks = new Map<string, string>();
   const send: Transport = async (job) => {
     const latest = new Map(rows.map((r) => [r.id, r]));
     if (job.op === "heads")
@@ -71,12 +72,20 @@ function server() {
         .reverse();
     if (job.op === "read")
       return rows.filter((r) => r.id === job.id && r.rev === job.rev);
+    if (job.op === "stage") {
+      for (const p of job.pieces) chunks.set(p.tag, p.payload);
+      return [];
+    }
+    if (job.op !== "write")
+      return job.tags
+        .filter((t) => chunks.has(t))
+        .map((tag) => ({ tag, payload: chunks.get(tag) }));
     if (job.rev !== (latest.get(job.id)?.rev ?? 0) + 1)
       throw new SyncError(409);
     rows.push({ ...job });
     return [{ id: job.id, rev: job.rev }];
   };
-  return { rows, send };
+  return { rows, send, chunks };
 }
 test("encrypted round trip, edit, duplicate suppression, no old stores", async () => {
   const x = await device(),
@@ -244,7 +253,7 @@ test("manual and automatic history, preview and restore to a fresh copy", async 
 test("mid-flight edits remain pending and over-limit chats never truncate", async () => {
   const x = await device(),
     { send, rows } = server();
-  x.state.apply([chat(), chat("large", "文".repeat(190000))]);
+  x.state.apply([chat(), chat("large", "文".repeat(2800000))]);
   const r = await x.pull(async (op) => {
     if (op.op === "write") x.first().messages[0].content = "updated";
     return send(op);
@@ -293,3 +302,125 @@ test("suspicious credentials in free text or title leave the entire session loca
   expect(rows.map((r) => r.id)).toEqual(["allowed"]);
   expect(x.first().messages[0].content).toBe("API_KEY=example_only_value");
 });
+
+test("UTF-8 chunks, interrupted multi-batch staging and incremental upload/download", async () => {
+  const x = await device(),
+    y = await device();
+  const { send, rows, chunks } = server();
+  const text = Array.from(
+    { length: 16 },
+    (_, i) => String(i) + "长记录🧭".repeat(9500),
+  ).join("");
+  x.state.apply([chat("long", text)]);
+  let staged = 0;
+  await expect(
+    x.pull(async (job) => {
+      const out = await send(job);
+      if (job.op === "stage") {
+        staged += job.pieces.length;
+        throw Error("interrupted");
+      }
+      return out;
+    }),
+  ).rejects.toThrow("interrupted");
+  expect(staged).toBe(4);
+  expect(rows).toHaveLength(0);
+  await y.pull(send);
+  expect(y.state.sessions()).toHaveLength(0);
+  await x.pull(async (job) => {
+    if (job.op === "stage") staged += job.pieces.length;
+    return send(job);
+  });
+  expect(chunks.size).toBeGreaterThan(4);
+  expect(staged).toBe(chunks.size);
+  await y.pull(send);
+  expect(y.first().messages[0].content === text).toBe(true);
+  x.first().messages[0].content = text + "\uFEFF追加✅";
+  let up = 0,
+    down = 0;
+  await x.pull(async (job) => {
+    if (job.op === "stage") up += job.pieces.length;
+    return send(job);
+  });
+  await y.pull(async (job) => {
+    if (job.op === "parts") down += job.tags.length;
+    return send(job);
+  });
+  expect([up, down]).toEqual([1, 1]);
+  expect(y.first().messages[0].content === text + "\uFEFF追加✅").toBe(true);
+  expect(
+    (await readVersion(y.box, send, "long", 1)).messages[0].content === text,
+  ).toBe(true);
+}, 30000);
+
+test("missing, swapped and malformed parts cannot replace an existing local version", async () => {
+  const x = await device(),
+    y = await device();
+  const { send, rows } = server();
+  x.state.apply([chat()]);
+  await x.pull(send);
+  await y.pull(send);
+  x.first().messages[0].content = "多段".repeat(160000);
+  await x.pull(send);
+  for (const change of ["missing", "substituted", "broken"]) {
+    await expect(
+      y.pull(async (job) => {
+        const data = await send(job);
+        if (job.op !== "parts") return data;
+        if (change === "missing") return data.slice(1);
+        const [a, b] = data as { tag: string; payload: string }[];
+        return [
+          {
+            ...a,
+            payload: change === "substituted" ? b.payload : "X".repeat(120),
+          },
+          ...data.slice(1),
+        ];
+      }),
+    ).rejects.toMatchObject({ status: 422 });
+    expect(y.first().messages[0].content).toBe("第一条");
+    expect(y.first().cloud?.rev).toBe(1);
+  }
+  const entry = rows[1];
+  const label = "manifest-v2:one:2:auto";
+  const m = JSON.parse(x.box.decrypt(label, entry.payload));
+  for (const changed of [
+    { hash: "1".repeat(64) },
+    { bytes: m.bytes - 1 },
+    { tags: m.tags.slice().reverse() },
+  ]) {
+    entry.payload = x.box.encrypt(label, JSON.stringify({ ...m, ...changed }));
+    await expect(readVersion(y.box, send, "one", 2)).rejects.toMatchObject({
+      status: 422,
+    });
+  }
+  expect(y.first().cloud?.rev).toBe(1);
+}, 30000);
+
+test("exact 8 MiB canonical UTF-8 roundtrip, duplicate reuse and one-byte overflow protection", async () => {
+  const x = await device(),
+    { send, chunks, rows } = server();
+  const sample = chat("full", "_");
+  const metadata =
+    Buffer.byteLength(
+      JSON.stringify({
+        id: sample.id,
+        topic: sample.topic,
+        messages: sample.messages,
+      }),
+    ) - 1;
+  const text = "a".repeat(8 * 1024 * 1024 - metadata);
+  sample.messages[0].content = text;
+  x.state.apply([sample]);
+  expect((await x.pull(send)).skipped).toBe(0);
+  expect(chunks.size).toBe(3);
+  expect(
+    (await readVersion(x.box, send, "full", 1)).messages[0].content === text,
+  ).toBe(true);
+  x.first().messages[0].content = text + "x";
+  expect((await x.pull(send)).skipped).toBe(1);
+  expect(rows).toHaveLength(1);
+  expect((x.first().messages[0].content as string).length).toBe(
+    text.length + 1,
+  );
+}, 30000);

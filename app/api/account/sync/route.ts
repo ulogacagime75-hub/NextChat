@@ -1,3 +1,5 @@
+import { attest } from "../../../account/attest";
+import { SyncError } from "../../../account/chunks";
 import type { NextRequest } from "next/server";
 import {
   reply,
@@ -33,65 +35,92 @@ export async function POST(req: NextRequest) {
     if (user.id !== owner) return reply(403);
     const base = "/rest/v1/nc_versions";
     const filter = "?user_id=eq." + user.id;
-    let path: string, data: object | undefined;
+    const db = async (path: string, data?: object) => {
+      const response = await fetch(cfg.origin + path, {
+        method: data ? "POST" : "GET",
+        headers: {
+          apikey: cfg.key,
+          Authorization: "Bearer " + access,
+          "Content-Type": "application/json",
+          Prefer: "return=representation",
+        },
+        body: data ? JSON.stringify(data) : undefined,
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!response.ok)
+        throw new SyncError(
+          [401, 403, 409, 413, 422, 429].includes(response.status)
+            ? response.status
+            : 503,
+        );
+      const rows = await response.json();
+      if (!Array.isArray(rows)) throw new SyncError(503);
+      return rows;
+    };
+    const getParts = (id: string, tags: string[], onlyTags = false) =>
+      db(
+        "/rest/v1/nc_chunks" +
+          filter +
+          "&id=eq." +
+          id +
+          "&tag=in.(" +
+          tags.join(",") +
+          ")&select=" +
+          (onlyTags ? "tag" : "tag,payload") +
+          "&limit=" +
+          tags.length,
+      );
+    let rows;
     switch (job.op) {
+      case "stage":
+      case "write": {
+        const proof = await attest(cfg, user.id, access, job, (tags) =>
+          getParts(job.id, tags),
+        );
+        rows = await db("/rest/v1/rpc/nc_store", proof);
+        if (
+          rows.length !== 1 ||
+          rows[0].id !== job.id ||
+          rows[0].rev !== proof.p_rev
+        )
+          return reply(503);
+        return reply(200, { rows: [{ id: job.id, rev: proof.p_rev }] });
+      }
+      case "find":
+      case "parts": {
+        rows = await getParts(job.id, job.tags, job.op === "find");
+        return reply(200, {
+          rows: rows.map(({ tag, payload }) =>
+            job.op === "parts" ? { tag, payload } : { tag },
+          ),
+        });
+      }
       case "heads":
-        path = "/rest/v1/rpc/nc_heads";
-        data = { after_id: job.after };
+        rows = await db("/rest/v1/rpc/nc_heads", { after_id: job.after });
         break;
       case "history":
-        path =
+        rows = await db(
           base +
-          filter +
-          "&id=eq." +
-          job.id +
-          "&select=id,rev,kind,created_at&order=rev.desc&limit=8";
+            filter +
+            "&id=eq." +
+            job.id +
+            "&select=id,rev,kind,created_at&order=rev.desc&limit=8",
+        );
         break;
       case "read":
-        path =
+        rows = await db(
           base +
-          filter +
-          "&id=eq." +
-          job.id +
-          "&rev=eq." +
-          job.rev +
-          "&select=id,rev,kind,payload&limit=1";
-        break;
-      case "write":
-        path = base + "?select=id,rev";
-        data = {
-          id: job.id,
-          rev: job.rev,
-          kind: job.kind,
-          payload: job.payload,
-        };
+            filter +
+            "&id=eq." +
+            job.id +
+            "&rev=eq." +
+            job.rev +
+            "&select=id,rev,kind,payload&limit=1",
+        );
         break;
     }
-    const response = await fetch(cfg.origin + path, {
-      method: data ? "POST" : "GET",
-      headers: {
-        apikey: cfg.key,
-        Authorization: "Bearer " + access,
-        "Content-Type": "application/json",
-        Prefer: "return=representation",
-      },
-      body: data ? JSON.stringify(data) : undefined,
-      cache: "no-store",
-      redirect: "error",
-      signal: AbortSignal.timeout(12000),
-    });
-    if (response.status === 429) return limited();
-    if (!response.ok)
-      return reply(
-        [401, 403, 409, 413].includes(response.status) ? response.status : 503,
-      );
-    const rows = await response.json();
-    if (!Array.isArray(rows)) return reply(503);
-    if (
-      job.op === "write" &&
-      (rows.length !== 1 || rows[0].id !== job.id || rows[0].rev !== job.rev)
-    )
-      return reply(503);
     return reply(200, {
       rows: rows.map(({ id, rev, kind, payload, created_at }) => ({
         id,
@@ -104,6 +133,8 @@ export async function POST(req: NextRequest) {
       })),
     });
   } catch (e) {
+    if (e instanceof SyncError)
+      return e.status === 429 ? limited() : reply(e.status);
     return e instanceof TooMany
       ? limited()
       : reply(e instanceof Denied ? 401 : 503);

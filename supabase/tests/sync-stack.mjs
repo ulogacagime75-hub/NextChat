@@ -1,8 +1,9 @@
 // node --import tsx supabase/tests/sync-stack.mjs
 // In-process functional test. No network, hosted database or production secrets.
+import { randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { PGlite } from "@electric-sql/pglite";
+import { native, storeSql, sha } from "./native.mjs";
 import "fake-indexeddb/auto";
 import { NextRequest } from "next/server.js";
 import account from "../../app/api/account/route.ts";
@@ -11,12 +12,17 @@ import vault from "../../app/account/vault.ts";
 import cloud from "../../app/account/cloud.ts";
 import proxyModule from "../../proxy.ts";
 
-const db = new PGlite();
+const db = await native();
 const origin = "https://nextchat-cloud-sync-9jjw.netlify.app";
 const fixture = "https://fixture.supabase.co";
 const uid = "00000000-0000-4000-8000-000000000001";
 const sid = "00000000-0000-4000-8000-000000000002";
-const token = "synthetic-only";
+const token =
+  "fixture." +
+  Buffer.from(JSON.stringify({ sub: uid, session_id: sid })).toString(
+    "base64url",
+  ) +
+  ".fake";
 const previous = global.fetch;
 process.env = {
   NODE_ENV: "test",
@@ -42,20 +48,40 @@ const rpc = async (url, init) => {
     return query("select user_id from nc_members");
   if (pathname === "/rest/v1/rpc/nc_heads")
     return query("select * from nc_heads($1)", [body.after_id]);
-  assert.equal(pathname, "/rest/v1/nc_versions");
-  if (init.method === "POST") {
-    assert.equal(init.headers.Prefer, "return=representation");
-    assert.deepEqual(Object.keys(body).sort(), [
-      "id",
-      "kind",
-      "payload",
-      "rev",
+  if (pathname === "/rest/v1/rpc/nc_store") {
+    const {
+      p_id,
+      p_rev,
+      p_kind,
+      p_payload,
+      p_tags,
+      p_data,
+      p_until,
+      p_pin,
+      p_mac,
+    } = body;
+    return query(storeSql, [
+      p_id,
+      p_rev,
+      p_kind,
+      p_payload,
+      p_tags,
+      p_data,
+      p_until,
+      p_pin,
+      p_mac,
     ]);
+  }
+  if (pathname === "/rest/v1/nc_chunks") {
+    assert.equal(searchParams.get("user_id"), "eq." + uid);
+    const tags = searchParams.get("tag").slice(4, -1).split(",");
+    const fields = searchParams.get("select") === "tag" ? "tag" : "tag,payload";
     return query(
-      "insert into nc_versions(id,rev,kind,payload) values ($1,$2,$3,$4) returning id,rev",
-      [body.id, body.rev, body.kind, body.payload],
+      "select " + fields + " from nc_chunks where id=$1 and tag=any($2)",
+      [searchParams.get("id").slice(3), tags],
     );
   }
+  assert.equal(pathname, "/rest/v1/nc_versions");
   assert.equal(searchParams.get("user_id"), "eq." + uid);
   const id = searchParams.get("id").slice(3);
   if (searchParams.has("rev"))
@@ -82,8 +108,7 @@ const request = (path, body) =>
   });
 try {
   await db.exec(`
- create role anon nologin;
- create role authenticated nologin;
+
  create schema auth;
  grant usage on schema auth to anon,authenticated;
  create table auth.users(id uuid primary key);
@@ -105,6 +130,9 @@ try {
   await query("insert into auth.users values ($1)", [uid]);
   await query("insert into auth.sessions values ($1,$2,null)", [sid, uid]);
   await query("insert into nc_members values (1,$1)", [uid]);
+  process.env.NEXTCHAT_SYNC_SIGNING_KEY = (
+    await query("select encode(secret,'hex') as k from nc_private.signer")
+  )[0].k;
   await db.exec("set role authenticated");
   await query("select set_config('request.jwt.claims',$1,false)", [
     JSON.stringify({
@@ -176,6 +204,131 @@ try {
   assert.doesNotMatch(
     JSON.stringify(await query("select * from nc_versions")),
     /SYNTHETIC CHAT|PRIVATE DRAFT/,
+  );
+  const bad = async (op) => assert.rejects(send(op), (e) => e.status === 422);
+  await bad({
+    op: "write",
+    id: "same",
+    rev: 3,
+    kind: "auto",
+    payload: "a".repeat(120),
+  });
+  await bad({
+    op: "stage",
+    id: "same",
+    pieces: [{ tag: "1".repeat(64), payload: "a".repeat(120) }],
+  });
+  const long = Array.from(
+    { length: 14 },
+    (_, i) => String(i) + "长对话🙂".repeat(9000),
+  ).join("");
+  x.sessions()[0].messages[0].content = long;
+  let held;
+  await assert.rejects(
+    cloud.synchronize(
+      box,
+      async (op) => {
+        if (op.op === "write") {
+          held = op;
+          throw Error("offline");
+        }
+        return send(op);
+      },
+      x,
+    ),
+    /offline/,
+  );
+  assert.equal((await cloud.history(send, "same")).length, 2);
+  const admin = await db.connectPeer();
+  const corrupt = async (fn) => {
+    const row = (
+      await query(
+        "select tag,payload from nc_chunks where length(payload)>100000 limit 1",
+      )
+    )[0];
+    await admin.query(
+      "update nc_chunks set payload=repeat('a',120) where tag=$1",
+      [row.tag],
+    );
+    try {
+      await fn();
+    } finally {
+      await admin.query("update nc_chunks set payload=$2 where tag=$1", [
+        row.tag,
+        row.payload,
+      ]);
+    }
+  };
+  await corrupt(() => bad(held));
+  assert.equal((await cloud.history(send, "same")).length, 2);
+  await cloud.synchronize(
+    box,
+    async (op) => {
+      assert.notEqual(op.op, "stage");
+      return send(op);
+    },
+    x,
+  );
+  await cloud.synchronize(box, send, y);
+  assert.equal(y.sessions()[0].messages[0].content === long, true);
+  assert.equal(
+    (await cloud.readVersion(box, send, "same", 1)).messages[0].content,
+    "SYNTHETIC CHAT",
+  );
+  // Drive the real limiter to 429 with local fixture calls, then simulate its
+  // next window. No waiting or network and no change to production thresholds.
+  let throttled = false;
+  for (let n = 0; n < 49; n++) {
+    try {
+      await send({ op: "heads", after: "" });
+    } catch (e) {
+      assert.equal(e.status, 429);
+      throttled = true;
+      break;
+    }
+  }
+  assert.equal(throttled, true);
+  const now = Date.now;
+  try {
+    Date.now = () => now() + 61000;
+    await send({ op: "heads", after: "" });
+  } finally {
+    Date.now = now;
+  }
+  // Full 8 MiB with distinct blocks, no compression or dedup shortcut.
+  const big = device();
+  const projected = {
+    id: "max",
+    topic: "max",
+    messages: [{ id: "m", role: "user", date: "d", content: "" }],
+  };
+  const size = 8 * 1024 * 1024 - Buffer.byteLength(JSON.stringify(projected));
+  const unique = randomBytes(Math.ceil(size / 2))
+    .toString("hex")
+    .slice(0, size);
+  projected.messages[0].content = unique;
+  assert.equal(Buffer.byteLength(JSON.stringify(projected)), 8 * 1024 * 1024);
+  big.hidden = () => ["same"];
+  big.apply([projected]);
+  let batches = 0;
+  await cloud.synchronize(
+    box,
+    async (op) => {
+      if (op.op === "stage") batches++;
+      return send(op);
+    },
+    big,
+  );
+  assert.equal(batches, 8);
+  assert.equal(
+    (await query("select tag from nc_chunks where id='max'")).length,
+    32,
+  );
+  const rebuilt = await cloud.readVersion(box, send, "max", 1);
+  assert.equal(sha(rebuilt.messages[0].content), sha(unique));
+  assert.equal(rebuilt.messages[0].content.length, unique.length);
+  console.log(
+    "PASS 8 MiB full database round trip, 32 different chunks in eight batches, intact SHA-256",
   );
   await db.exec(
     "reset role; delete from auth.sessions; set role authenticated",

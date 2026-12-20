@@ -47,9 +47,13 @@ test("opt in, manual snapshot, preview, decline then confirm as copy, pause", as
     "../app/account/cloud-controls"
   );
   let row: Record<string, unknown> | undefined;
+  let parts: unknown[] = [];
   const mock = jest.fn<typeof fetch>(async (url, init) => {
     expect(url).toBe("/api/account/sync");
     const body = JSON.parse(String(init?.body));
+    if (body.op === "stage") parts = body.pieces;
+    if (body.op === "parts" || body.op === "find" || body.op === "stage")
+      return { ok: true, json: async () => ({ rows: parts }) } as Response;
     if (body.op === "write") row = body;
     const rows = !row
       ? []

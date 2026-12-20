@@ -28,5 +28,12 @@ export function trustedOrigin(origin: string, host: string | null) {
 }
 
 export function syncEnabled() {
-  return !phoneOnly() && process.env.NEXTCHAT_CLOUD_SYNC === "1";
+  const proof = process.env.NEXTCHAT_SYNC_SIGNING_KEY;
+  return (
+    !phoneOnly() &&
+    process.env.NEXTCHAT_CLOUD_SYNC === "1" &&
+    !!proof &&
+    /^[0-9a-f]{64}$/.test(proof) &&
+    proof !== process.env.NEXTCHAT_VAULT_SECRET?.toLowerCase()
+  );
 }

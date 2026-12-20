@@ -36,6 +36,7 @@ beforeEach(() => {
   process.env = {
     NODE_ENV: "test",
     NEXTCHAT_CLOUD_SYNC: "1",
+    NEXTCHAT_SYNC_SIGNING_KEY: "ac".repeat(32),
     SUPABASE_URL: "https://fixture.supabase.co",
     SUPABASE_PUBLISHABLE_KEY: "sb_publishable_fixture",
     NEXTCHAT_VAULT_SECRET: "db".repeat(32),
@@ -103,18 +104,29 @@ test("send user token, filter responses and preserve CAS errors without disclosi
   remote.mockResolvedValueOnce(
     Response.json({ private: "never" }, { status: 409 }),
   );
-  const w = await POST(
-    request({
-      op: "write",
-      id: "s",
-      rev: 2,
-      kind: "auto",
-      payload: "a".repeat(120),
-    }),
-  );
+  const w = await POST(request({ op: "history", id: "s" }));
   expect(w.status).toBe(409);
   expect(await w.json()).toEqual({});
-  expect(String(remote.mock.calls[5][1]?.body)).not.toContain(owner);
+  auth();
+  const invalid = await POST(
+    request(
+      {
+        op: "write",
+        id: "s",
+        rev: 2,
+        kind: "auto",
+        payload: "a".repeat(120),
+      },
+      "nc-access=fake." +
+        Buffer.from(JSON.stringify({ sub: owner, session_id: owner })).toString(
+          "base64url",
+        ) +
+        ".fake",
+    ),
+  );
+  expect(invalid.status).toBe(422);
+  expect(await invalid.json()).toEqual({});
+  expect(remote).toHaveBeenCalledTimes(8);
 });
 test("bounded process budget before contacting Auth", async () => {
   remote.mockImplementation(async () => new Response("", { status: 401 }));
@@ -123,4 +135,28 @@ test("bounded process budget before contacting Auth", async () => {
       i === 48 ? 429 : 401,
     );
   expect(remote).toHaveBeenCalledTimes(48);
+});
+
+test("no writes when signing key is absent, a placeholder or the vault root", async () => {
+  for (const bad of ["", "DISABLED", process.env.NEXTCHAT_VAULT_SECRET]) {
+    process.env.NEXTCHAT_SYNC_SIGNING_KEY = bad;
+    expect((await POST(request())).status).toBe(403);
+  }
+  expect(remote).not.toHaveBeenCalled();
+});
+test("reject malformed chunk identifiers, provider filters and oversized batches", async () => {
+  for (const job of [
+    { op: "find", id: "s", tags: ["neq.*"] },
+    { op: "parts", id: "s", tags: Array(5).fill("a".repeat(64)) },
+    {
+      op: "stage",
+      id: "s",
+      pieces: [
+        { tag: "a".repeat(64), payload: "a".repeat(120), user_id: owner },
+      ],
+    },
+  ]) {
+    expect((await POST(request(job))).status).toBe(400);
+  }
+  expect(remote).not.toHaveBeenCalled();
 });

@@ -193,3 +193,59 @@ test("history cooldown covers edits and manual actions across a pause", async ()
   expect(check).not.toHaveBeenCalled();
   r.stop();
 });
+
+test("an early guard cancellation with no matching pause cannot strand the scheduler", async () => {
+  const { r, run, check } = fixture();
+  run.mockRejectedValueOnce(new SyncPaused());
+  await r.start("manual");
+  await jest.advanceTimersByTimeAsync(3000);
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(run).toHaveBeenLastCalledWith(undefined);
+  expect(check).not.toHaveBeenCalled();
+  r.stop();
+});
+
+test("redundant wakes during work do not queue an extra scan", async () => {
+  const { r, run } = fixture();
+  const pending = r.start();
+  r.wake();
+  r.wake();
+  await pending;
+  await jest.advanceTimersByTimeAsync(5000);
+  expect(run).toHaveBeenCalledTimes(1);
+  r.stop();
+});
+
+test("automatic reconnects preserve transport backoff through repeated edits", async () => {
+  const { r, run } = fixture();
+  run
+    .mockRejectedValueOnce(new SyncError(503))
+    .mockRejectedValueOnce(new SyncError(500));
+  await r.start();
+  await jest.advanceTimersByTimeAsync(3000);
+  r.pause();
+  r.wake();
+  r.edit();
+  r.edit();
+  await jest.advanceTimersByTimeAsync(5999);
+  expect(run).toHaveBeenCalledTimes(2);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(run).toHaveBeenCalledTimes(3);
+  r.stop();
+});
+
+test("simultaneous site challenges trigger one check and keep the longest cooldown", async () => {
+  const { r, run, check } = fixture();
+  r.pause();
+  r.siteBlocked(0);
+  r.siteBlocked(75000);
+  r.siteBlocked(60000);
+  expect(check).toHaveBeenCalledTimes(1);
+  expect(check).toHaveBeenCalledWith(true);
+  r.wake();
+  await jest.advanceTimersByTimeAsync(74999);
+  expect(run).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(1);
+  expect(run).toHaveBeenCalledTimes(1);
+  r.stop();
+});

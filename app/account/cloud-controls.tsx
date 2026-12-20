@@ -22,6 +22,7 @@ import {
   type Transport,
 } from "./cloud";
 import { scheduleCloud, type Progress } from "./scheduler";
+import { traceUI } from "./ui-trace";
 import type { Version } from "./protocol";
 import { VersionPreview } from "./version-preview";
 import styles from "./gate.module.scss";
@@ -53,19 +54,28 @@ export function CloudProvider({ children }: { children: ReactNode }) {
     if (!ready || !box || !enabled) return;
     let abort = new AbortController();
     let applying = false;
+    let awaitingResult = false;
+    const unpaused = () => !document.documentElement.dataset.ncPaused;
+    // Account readiness, connectivity and a usable foreground can arrive in
+    // any order. Retain the grant for this interval until the next pause.
+    let granted = unpaused();
     const authorized = () =>
+      granted &&
       box.active() &&
       navigator.onLine !== false &&
       !document.hidden &&
       !document.body.inert &&
-      document.documentElement.dataset.ncPaused !== "1";
+      unpaused();
     // Capture a separate cancellation scope for each foreground interval.
     // Neither a delayed fetch nor a completed hash may use a newer interval.
     const connect = () => {
       const { signal } = abort;
       const active = () => !signal.aborted && authorized();
-      const request = transport(box, signal, () =>
-        window.dispatchEvent(new Event("nc-account-revoked")),
+      const request = transport(
+        box,
+        signal,
+        () => window.dispatchEvent(new Event("nc-account-revoked")),
+        runner.siteBlocked,
       );
       const send: Transport = (op) => {
         if (!active()) throw new SyncPaused();
@@ -73,7 +83,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       };
       return { active, send };
     };
-    const runner = scheduleCloud(
+    const runner: ReturnType<typeof scheduleCloud> = scheduleCloud(
       (id) => {
         const { active, send } = connect();
         return synchronize(
@@ -96,9 +106,26 @@ export function CloudProvider({ children }: { children: ReactNode }) {
           id,
         );
       },
-      setProgress,
+      (progress) => {
+        // Capture at most one outcome per wake, without recording periodic
+        // scans, version counts, IDs, payloads or server error details.
+        if (
+          awaitingResult &&
+          !progress.paused &&
+          (!progress.pending || progress.delayed)
+        ) {
+          awaitingResult = false;
+          traceUI(progress.pending ? "sync-delay" : "sync-ok");
+        }
+        setProgress(progress);
+      },
       () => !abort.signal.aborted && authorized(),
-      () => window.dispatchEvent(new Event("nc-check-account")),
+      (siteBlocked) =>
+        window.dispatchEvent(
+          new Event(
+            siteBlocked ? "nc-site-access-blocked" : "nc-check-account",
+          ),
+        ),
     );
     const unsubscribe = useChatStore.subscribe((state, previous) => {
       // Sessions can be mutated in place. Skip only known view-only updates.
@@ -112,21 +139,39 @@ export function CloudProvider({ children }: { children: ReactNode }) {
         return;
       runner.edit();
     });
-    const pause = () => {
+    const suspend = () => {
+      awaitingResult = false;
       abort.abort();
       runner.pause();
     };
+    const pause = () => {
+      granted = false;
+      suspend();
+    };
+    const begin = () => {
+      runner.wake();
+      traceUI("sync-wake");
+      awaitingResult = true;
+    };
     const wake = () => {
-      // Online and visibility changes alone cannot authorize cloud requests.
+      // Consume exactly one aborted interval. Later wake signals must
+      // neither schedule a second scan nor disturb in-flight writes.
       if (!abort.signal.aborted || !authorized()) return;
       abort = new AbortController();
-      runner.wake();
+      begin();
+    };
+    const accountReady = () => {
+      granted = unpaused();
+      wake();
     };
     const visibility = () => {
       if (document.hidden) pause();
+      else wake();
     };
     window.addEventListener("nc-account-paused", pause);
-    window.addEventListener("nc-account-ready", wake);
+    window.addEventListener("nc-account-ready", accountReady);
+    window.addEventListener("nc-view-restored", wake);
+    window.addEventListener("online", wake);
     window.addEventListener("pagehide", pause);
     window.addEventListener("offline", pause);
     document.addEventListener("visibilitychange", visibility);
@@ -135,14 +180,16 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       abort.abort();
     };
     running.current = { runner, connect: () => connect().send, cancel };
-    if (authorized()) runner.wake();
-    else pause();
+    if (authorized()) begin();
+    else suspend();
     return () => {
       cancel();
       running.current = null;
       unsubscribe();
       window.removeEventListener("nc-account-paused", pause);
-      window.removeEventListener("nc-account-ready", wake);
+      window.removeEventListener("nc-account-ready", accountReady);
+      window.removeEventListener("nc-view-restored", wake);
+      window.removeEventListener("online", wake);
       window.removeEventListener("pagehide", pause);
       window.removeEventListener("offline", pause);
       document.removeEventListener("visibilitychange", visibility);
@@ -185,6 +232,12 @@ export function CloudControls({ narrow }: { narrow: boolean }) {
   const [preview, setPreview] = useState<TextChat | null>(null);
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  useEffect(() => {
+    if (!retrying) return;
+    const timer = setTimeout(() => setRetrying(false), 3000);
+    return () => clearTimeout(timer);
+  }, [retrying]);
   const request = useRef(0);
   const selected = useChatStore((s) => s.sessions[s.currentSessionIndex]);
   const hidden = useChatStore((s) => s.hiddenCloudIds);
@@ -297,6 +350,11 @@ export function CloudControls({ narrow }: { narrow: boolean }) {
           </button>
         </header>
         <p role="status">{title}</p>
+        {enabled && progress.delayed && (
+          <p>
+            多次同步未完成，已保留本机更改。可按提示处理后重试，或等待自动重试。
+          </p>
+        )}
         <p>
           只同步此账号的会话标题和聊天文本。草稿、附件和设置留在本机。请勿在正文中粘贴密码或密钥。
         </p>
@@ -315,6 +373,22 @@ export function CloudControls({ narrow }: { narrow: boolean }) {
         </button>
         {enabled && (
           <>
+            {progress.paused && (
+              <>
+                <p>联网并核验通过后自动恢复同步。无需重新打开页面。</p>
+                <button
+                  disabled={retrying}
+                  onClick={() => {
+                    if (!cloudVault() || document.hidden || document.body.inert)
+                      return;
+                    setRetrying(true);
+                    window.dispatchEvent(new Event("nc-retry-account"));
+                  }}
+                >
+                  {retrying ? "等待联网和验证" : "核验并重试"}
+                </button>
+              </>
+            )}
             <button
               disabled={progress.busy || progress.paused}
               onClick={() => {
@@ -322,7 +396,7 @@ export function CloudControls({ narrow }: { narrow: boolean }) {
                 cloud.start();
               }}
             >
-              立即同步
+              {progress.delayed && !progress.paused ? "重试同步" : "立即同步"}
             </button>
             <h3>{selected.topic}</h3>
             <button

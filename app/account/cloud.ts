@@ -1,4 +1,5 @@
 import type { ChatSession } from "../store/chat";
+import { siteResponse } from "./account-client";
 import { chatForCloud } from "./scope";
 import {
   validId,
@@ -52,6 +53,7 @@ export function transport(
   box: CryptoBox,
   signal: AbortSignal,
   revoked: () => void,
+  siteBlocked: (retryMs: number) => void,
 ): Transport {
   return async (job) => {
     const active = () => box.active() && !signal.aborted;
@@ -64,7 +66,7 @@ export function transport(
       const r = await fetch("/api/account/sync", {
         method: "POST",
         credentials: "same-origin",
-        redirect: "error",
+        redirect: "manual",
         cache: "no-store",
         headers: {
           "Content-Type": "application/json",
@@ -81,6 +83,13 @@ export function transport(
         box.active()
       ) {
         revoked();
+        throw new SyncPaused();
+      }
+      // Like revocation, a received site challenge still gates this vault
+      // after a local pause. A cancelled fetch without a response does not.
+      if (box.active() && siteResponse(r)) {
+        const retry = r.headers?.get("Retry-After");
+        siteBlocked(retry ? retryDelay(retry) : 0);
         throw new SyncPaused();
       }
       if (!active()) throw new SyncPaused();

@@ -5,6 +5,7 @@ export type Progress = {
   busy: boolean;
   pending: boolean;
   paused?: boolean;
+  delayed?: boolean;
 };
 export type Outcome = {
   conflicts: number;
@@ -16,7 +17,7 @@ export function scheduleCloud(
   run: (manualId?: string) => Promise<Outcome>,
   report: (progress: Progress) => void,
   online: () => boolean,
-  recheck: () => void,
+  recheck: (siteBlocked: boolean) => void,
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0,
@@ -25,25 +26,39 @@ export function scheduleCloud(
     stopped = false,
     pending = false,
     failures = 0,
-    notBefore = 0;
+    siteFailures = 0,
+    sitePending = false,
+    notBefore = 0,
+    autoRetryAt = 0;
   const status = (message: string, dirty = true) => {
-    if (!stopped) report({ message, busy, pending: dirty, paused });
+    if (!stopped)
+      report({
+        message,
+        busy,
+        pending: dirty,
+        paused,
+        delayed: (failures >= 3 || siteFailures > 1) && !busy,
+      });
   };
   const schedule = (delay: number) => {
     if (stopped || paused) return;
     clearTimeout(timer);
     timer = setTimeout(
       () => void start(),
-      Math.min(2147483647, Math.max(delay, notBefore - Date.now())),
+      Math.min(
+        2147483647,
+        Math.max(delay, Math.max(notBefore, autoRetryAt) - Date.now()),
+      ),
     );
   };
+  const backoff = () => Math.min(120000, 3000 * 2 ** Math.min(failures++, 6));
   // History/preview requests must obey the same denial and cooldown policy.
   function handleFailure(error: unknown, delay: number) {
     const code = error instanceof SyncError ? error.status : 0;
     if (code === 401 || code === 403) {
       // A wake after revalidation must not create a denial/recheck loop.
       notBefore = Math.max(notBefore, Date.now() + delay);
-      recheck();
+      recheck(false);
     }
     if (code === 429) {
       const retry = error instanceof SyncThrottled ? error.retryMs : 60000;
@@ -88,6 +103,8 @@ export function scheduleCloud(
       if (stopped || started !== generation) return;
       busy = false;
       failures = 0;
+      if (!manualId) siteFailures = 0;
+      autoRetryAt = 0;
       pending = pending || r.changed;
       const message = r.conflicts
         ? "冲突已保留为两份"
@@ -107,9 +124,14 @@ export function scheduleCloud(
       busy = false;
       if (e instanceof SyncPaused) {
         status("同步已暂停，本机记录保留");
+        // A guard can observe hidden/offline before the browser delivers
+        // the event. Recover if that event never comes. A real pause above
+        // invalidates the generation and cancels the timer. As always, retry
+        // from heads, never replay a write or a manual backup.
+        schedule(3000);
         return;
       }
-      const delay = Math.min(120000, 3000 * 2 ** Math.min(failures++, 6));
+      const delay = backoff();
       const code = handleFailure(e, delay);
       if (stopped || started !== generation) return;
       status(
@@ -125,14 +147,27 @@ export function scheduleCloud(
           ? "正在重新验证账号"
           : "未完成，稍后自动重试",
       );
-      schedule(
-        code === 409 ? 2000 : code === 422 || code === 413 ? 120000 : delay,
-      );
+      // Spurious foreground signals and typing must not defeat backoff.
+      // An explicit retry still respects denial and Retry-After deadlines.
+      autoRetryAt =
+        Date.now() +
+        (code === 409 ? 2000 : code === 422 || code === 413 ? 120000 : delay);
+      schedule(0);
     }
   }
   return {
     start,
     read,
+    // Apply before generation filtering, including a late response to a
+    // cancelled request. Coalesce concurrent challenges, not their deadlines.
+    siteBlocked(retryMs: number) {
+      notBefore = Math.max(notBefore, Date.now() + retryMs);
+      if (sitePending) return;
+      sitePending = true;
+      const delay = Math.max(backoff(), ++siteFailures > 1 ? 60000 : 0);
+      notBefore = Math.max(notBefore, Date.now() + delay);
+      recheck(true);
+    },
     pause() {
       if (stopped || paused) return;
       generation++;
@@ -151,14 +186,16 @@ export function scheduleCloud(
     },
     wake() {
       if (stopped) return;
+      sitePending = false;
       if (paused) {
         paused = false;
-        status("等待同步");
+        status(
+          siteFailures > 1
+            ? "同步接口多次要求站点验证，稍后自动重试"
+            : "等待同步",
+        );
       }
-      if (busy) {
-        pending = true;
-        return;
-      }
+      if (busy) return;
       schedule(200);
     },
     stop() {

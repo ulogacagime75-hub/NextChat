@@ -19,10 +19,15 @@ jest.unstable_mockModule("@/app/store/chat", () => ({
 }));
 const box = { owner: "fixture", active: jest.fn(() => true) };
 jest.unstable_mockModule("@/app/account/vault", () => ({
+  CHANGE_KEY: "test:recovery",
+  LOCK_EVENT: "test:locked",
+  lock: jest.fn(),
+  unlock: jest.fn(),
   accountStorage: () => ({ getItem: () => "1" }),
   cloudVault: () => box,
   privateRecords: () => null,
 }));
+jest.unstable_mockModule("@/app/components/home", () => ({ Home: () => null }));
 
 function response(
   status = 200,
@@ -32,7 +37,7 @@ function response(
   return {
     ok: status === 200,
     status,
-    headers: new Headers(headers),
+    headers: new Headers({ "Content-Type": "application/json", ...headers }),
     json: async () => ({ rows }),
   } as Response;
 }
@@ -47,11 +52,14 @@ const mock = jest.fn<typeof fetch>();
 const originalFetch = global.fetch;
 const originalHidden = Object.getOwnPropertyDescriptor(document, "hidden");
 const originalShow = HTMLDialogElement.prototype.showModal;
-function visibility(hidden: boolean) {
+function hiddenState(hidden: boolean) {
   Object.defineProperty(document, "hidden", {
     value: hidden,
     configurable: true,
   });
+}
+function visibility(hidden: boolean) {
+  hiddenState(hidden);
   fireEvent(document, new Event("visibilitychange"));
 }
 
@@ -81,6 +89,8 @@ afterEach(() => {
   else Reflect.deleteProperty(document, "hidden");
   HTMLDialogElement.prototype.showModal = originalShow;
   global.fetch = originalFetch;
+  document.body.inert = false;
+  jest.restoreAllMocks();
   jest.useRealTimers();
 });
 
@@ -258,4 +268,279 @@ test("actual 30 second transport abort retries without requesting a new sign-in"
   expect(revoked).not.toHaveBeenCalled();
   await tick(3000);
   expect(mock).toHaveBeenCalledTimes(2);
+});
+
+test.each(["AVN", "ANV", "VAN", "VNA", "NAV", "NVA"])(
+  "one wake only after account, view and network are all ready (%s)",
+  async (order) => {
+    let online = true;
+    jest.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+    await setup();
+    await tick(200);
+    expect(mock).toHaveBeenCalledTimes(1);
+    online = false;
+    document.body.inert = true;
+    document.documentElement.dataset.ncPaused = "1";
+    dispatch("nc-account-paused");
+    dispatch("offline");
+    const signal = (event: string) => {
+      if (event === "A") {
+        delete document.documentElement.dataset.ncPaused;
+        dispatch("nc-account-ready");
+      } else if (event === "V") {
+        document.body.inert = false;
+        dispatch("nc-view-restored");
+      } else {
+        online = true;
+        dispatch("online");
+      }
+    };
+    signal(order[0]);
+    signal(order[1]);
+    await tick(5000);
+    expect(mock).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("立即同步")).toBeDisabled();
+    signal(order[2]);
+    await tick(200);
+    for (let i = 0; i < 10; i++) for (const event of order) signal(event);
+    await tick(5000);
+    expect(mock).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("立即同步")).toBeEnabled();
+  },
+);
+
+test("a delayed sync offers a retry that starts at heads and clears on success", async () => {
+  const { clearTrace, readTrace } = await import("../app/account/ui-trace");
+  clearTrace();
+  for (let i = 0; i < 3; i++) mock.mockResolvedValueOnce(response(503));
+  await setup();
+  await tick(9200);
+  expect(mock).toHaveBeenCalledTimes(3);
+  expect(readTrace().match(/sync-\w+/g)).toEqual(["sync-wake", "sync-delay"]);
+  expect(screen.getByText(/多次同步未完成/)).toBeInTheDocument();
+  fireEvent.click(screen.getByText("重试同步"));
+  await tick(1);
+  expect(mock).toHaveBeenCalledTimes(4);
+  expect(JSON.parse(String(mock.mock.calls[3][1]?.body)).op).toBe("heads");
+  expect(screen.queryByText(/多次同步未完成/)).not.toBeInTheDocument();
+  expect(check).not.toHaveBeenCalled();
+});
+
+describe("real account controller and cloud provider", () => {
+  const proof = {
+    id: "fixture",
+    cloud: true,
+    sessionTag: "c".repeat(64),
+    keyTag: "d".repeat(64),
+  };
+  const locked = jest.fn();
+  let session: ReturnType<
+    typeof import("../app/account/live-session").liveSession
+  >;
+  let online = true;
+  const calls = (path: string) =>
+    mock.mock.calls.filter(([url]) => url === path).length;
+  const heads = () => calls("/api/account/sync");
+  const checks = () => calls("/api/account");
+  const connect = () => {
+    online = true;
+    dispatch("online");
+  };
+  const resume = () => fireEvent(document, new Event("resume"));
+  beforeEach(async () => {
+    const { liveSession } = await import("../app/account/live-session");
+    localStorage.clear();
+    locked.mockClear();
+    online = true;
+    jest.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+    Object.defineProperty(window, "isSecureContext", {
+      configurable: true,
+      value: true,
+    });
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: async (
+          _: string,
+          fn: unknown,
+          writer?: (lock: object) => Promise<void>,
+        ) => (writer ? writer({}) : (fn as () => Promise<void>)()),
+      },
+    });
+    mock.mockImplementation(async (url) => {
+      if (url === "/api/account/sync") return response();
+      if (url !== "/api/account") throw Error("unexpected transport");
+      return { ...response(), json: async () => proof } as Response;
+    });
+    session = liveSession({
+      open: jest.fn(),
+      waiting: jest.fn(),
+      privacy: jest.fn(),
+      lock: locked,
+    });
+    await tick(10);
+    await setup();
+    await tick(250);
+    expect(heads()).toBe(1);
+    expect(checks()).toBe(1);
+  });
+  afterEach(async () => {
+    const { reveal } = await import("../app/account/live-session");
+    act(() => session.retire());
+    reveal();
+    Reflect.deleteProperty(window, "isSecureContext");
+    Reflect.deleteProperty(navigator, "locks");
+    localStorage.clear();
+  });
+
+  test.each([
+    "resume-first",
+    "online-first",
+    "hidden-online",
+    "touch",
+    "missing",
+  ])(
+    "long suspension then %s resumes periodic sync without a second hide/show",
+    async (order) => {
+      visibility(true);
+      online = false;
+      dispatch("offline");
+      // Simulate mobile sleep, including a stopped monotonic timer.
+      jest.setSystemTime(Date.now() + 60 * 60 * 1000);
+      await tick(1500);
+      expect(heads()).toBe(1);
+      expect(checks()).toBe(1);
+      if (order === "hidden-online") connect();
+      hiddenState(false);
+      if (order === "resume-first") resume();
+      if (order === "missing") online = true;
+      else if (order !== "hidden-online") connect();
+      await tick(500);
+      if (order === "touch") dispatch("pointerdown");
+      if (order === "online-first" || order === "hidden-online") resume();
+      await tick(5000);
+      expect(document.body.inert).toBe(false);
+      expect(locked).not.toHaveBeenCalled();
+      expect(screen.getByText("立即同步")).toBeEnabled();
+      expect(heads()).toBe(2);
+      await tick(300000);
+      expect(checks()).toBeGreaterThanOrEqual(4);
+      expect(heads()).toBe(5);
+    },
+  );
+
+  test("a failed account check can retry safely while sync stays disabled", async () => {
+    mock.mockRejectedValueOnce(new TypeError("network"));
+    dispatch("nc-check-account");
+    await tick(1);
+    expect(screen.getByText("立即同步")).toBeDisabled();
+    fireEvent.click(screen.getByText("核验并重试"));
+    await tick(220);
+    expect(checks()).toBe(3);
+    expect(heads()).toBe(2);
+    expect(screen.getByText("立即同步")).toBeEnabled();
+    expect(locked).not.toHaveBeenCalled();
+  });
+
+  test("sync site challenge conceals until revalidation and respects denial backoff", async () => {
+    mock.mockResolvedValueOnce(response(401, { "Content-Type": "text/html" }));
+    fireEvent.click(screen.getByText("立即同步"));
+    await tick(1);
+    expect(mock.mock.calls.at(-1)?.[1]?.redirect).toBe("manual");
+    expect(document.body.inert).toBe(true);
+    expect(document.documentElement.dataset.ncPaused).toBe("1");
+    expect(check).not.toHaveBeenCalled();
+    expect(revoked).not.toHaveBeenCalled();
+    await tick(2998);
+    expect(heads()).toBe(2);
+    expect(checks()).toBe(2);
+    expect(document.body.inert).toBe(false);
+    await tick(1);
+    expect(heads()).toBe(3);
+    expect(locked).not.toHaveBeenCalled();
+  });
+
+  test("a redirect followed by a repeated access challenge never resumes sync", async () => {
+    mock
+      .mockResolvedValueOnce(response(302))
+      .mockResolvedValueOnce(response(401, { "Content-Type": "text/html" }));
+    fireEvent.click(screen.getByText("立即同步"));
+    await tick(1500);
+    expect(locked).toHaveBeenCalledTimes(1);
+    connect();
+    resume();
+    await tick(180000);
+    expect(checks()).toBe(2);
+    expect(heads()).toBe(2);
+  });
+
+  test("a site denial arriving after hide withholds a fresh local view until verified", async () => {
+    let denied!: (res: Response) => void;
+    let verify!: (res: Response) => void;
+    mock
+      .mockImplementationOnce(() => new Promise((done) => (denied = done)))
+      .mockImplementationOnce(() => new Promise((done) => (verify = done)));
+    fireEvent.click(screen.getByText("立即同步"));
+    const request = mock.mock.calls.at(-1)?.[1];
+    visibility(true);
+    expect(request?.signal?.aborted).toBe(true);
+    const late = response(401);
+    late.headers.delete("Content-Type");
+    await act(async () => denied(late));
+    visibility(false);
+    resume();
+    await tick(1500);
+    expect(document.body.inert).toBe(true);
+    expect(document.documentElement.dataset.ncPaused).toBe("1");
+    expect(checks()).toBe(2);
+    expect(heads()).toBe(2);
+    await act(async () =>
+      verify({ ...response(), json: async () => proof } as Response),
+    );
+    expect(document.body.inert).toBe(false);
+    await tick(1499);
+    expect(heads()).toBe(2);
+    await tick(1);
+    expect(heads()).toBe(3);
+    expect(locked).not.toHaveBeenCalled();
+  });
+
+  test.each([60, 85])(
+    "repeated sync-only challenges wait %d seconds even after a valid account check",
+    async (seconds) => {
+      const html = response(401, { "Content-Type": "text/html" });
+      mock.mockResolvedValueOnce(html);
+      fireEvent.click(screen.getByText("立即同步"));
+      await tick(2999);
+      if (seconds > 60) html.headers.set("Retry-After", String(seconds));
+      mock.mockResolvedValueOnce(html);
+      await tick(1001);
+      expect(document.body.inert).toBe(false);
+      expect(checks()).toBe(3);
+      expect(heads()).toBe(3);
+      expect(screen.getByText(/多次同步未完成/)).toBeInTheDocument();
+      fireEvent.click(screen.getByText("重试同步"));
+      await tick(seconds * 1000 - 1001);
+      expect(heads()).toBe(3);
+      expect(checks()).toBe(3);
+      await tick(1);
+      expect(heads()).toBe(4);
+      expect(screen.queryByText(/多次同步未完成/)).not.toBeInTheDocument();
+      expect(locked).not.toHaveBeenCalled();
+    },
+  );
+
+  test("user retry during account cooldown waits for server permission", async () => {
+    mock.mockResolvedValueOnce(response(429, { "Retry-After": "67" }));
+    dispatch("nc-check-account");
+    await tick(1);
+    fireEvent.click(screen.getByText("核验并重试"));
+    await tick(66998);
+    expect(checks()).toBe(2);
+    expect(heads()).toBe(1);
+    await tick(201);
+    expect(checks()).toBe(3);
+    expect(heads()).toBe(2);
+    expect(locked).not.toHaveBeenCalled();
+  });
 });

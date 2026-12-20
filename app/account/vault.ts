@@ -1,4 +1,5 @@
 import { tagFor } from "./chunks";
+import { hash } from "../utils/hmac";
 import { xchacha20poly1305 } from "@noble/ciphers/chacha";
 import { hexToBytes } from "@noble/ciphers/utils";
 import { get, set, del, clear } from "idb-keyval";
@@ -107,6 +108,41 @@ function createVault(identity: Identity) {
       decrypted,
     );
   }
+  // Optional navigation metadata has its own authenticated domain. A failed
+  // bookmark cannot invalidate the separately authenticated chat or draft.
+  const viewPrefix = prefix + "view:v1:";
+  // Keep opaque session/message IDs out of the storage key list too.
+  const viewKey = (name: string) => viewPrefix + hash(viewPrefix + name);
+  const view = {
+    read(name: string) {
+      if (locked || pending) return null;
+      try {
+        const data = window.localStorage.getItem(viewKey(name));
+        return data === null
+          ? null
+          : open(
+              "view:v1:" + name,
+              Uint8Array.from(atob(data), (c) => c.charCodeAt(0)),
+            );
+      } catch {
+        return null;
+      }
+    },
+    write(name: string, text: string) {
+      if (locked || pending) return false;
+      try {
+        // Internal callers only save a small cursor, never any message text.
+        const bytes = seal("view:v1:" + name, text);
+        window.localStorage.setItem(
+          viewKey(name),
+          btoa(String.fromCharCode(...bytes)),
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
   const local = {
     getItem(name: string) {
       if (locked || pending) return null;
@@ -129,7 +165,21 @@ function createVault(identity: Identity) {
         let str = "";
         for (let i = 0; i < bytes.length; i += 8192)
           str += String.fromCharCode(...bytes.subarray(i, i + 8192));
-        window.localStorage.setItem(prefix + name, btoa(str));
+        try {
+          window.localStorage.setItem(prefix + name, btoa(str));
+        } catch (error) {
+          // A full optional cache must not crowd out an actual draft.
+          if (
+            !(
+              error instanceof DOMException &&
+              error.name === "QuotaExceededError"
+            )
+          )
+            throw error;
+          for (const key of Object.keys(window.localStorage))
+            if (key.startsWith(viewPrefix)) window.localStorage.removeItem(key);
+          window.localStorage.setItem(prefix + name, btoa(str));
+        }
       } catch {
         fail();
       }
@@ -197,7 +247,7 @@ function createVault(identity: Identity) {
         },
       }
     : undefined;
-  return { local, records, close, cloud, pause };
+  return { local, records, close, cloud, pause, view };
 }
 
 // A document can open exactly one vault. Switching always creates a new document.
@@ -230,4 +280,8 @@ export function accountStorage() {
 
 export function cloudVault() {
   return current?.cloud?.active() ? current.cloud : undefined;
+}
+
+export function viewStorage() {
+  return current?.view;
 }

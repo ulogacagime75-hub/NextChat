@@ -1,6 +1,10 @@
 import { accountStorage as safeLocalStorage } from "@/app/account/vault";
 import { messageWindow } from "../utils/message-window";
-import { useChatPosition } from "./use-chat-position";
+import {
+  readingWindow,
+  useChatPosition,
+  useReadingPage,
+} from "./use-chat-position";
 import { LongMessage, richTextLimit } from "./long-message";
 import { useChatDraft } from "./use-chat-draft";
 import { useDebouncedCallback } from "use-debounce";
@@ -124,7 +128,7 @@ import { ClientApi, MultimodalContent } from "../client/api";
 import { createTTSPlayer } from "../utils/audio";
 import { MsEdgeTTS, OUTPUT_FORMAT } from "../utils/ms_edge_tts";
 
-import { isEmpty } from "lodash-es";
+import { isEmpty, isEqual } from "lodash-es";
 import { getModelProvider } from "../utils/model";
 import { RealtimeChat } from "@/app/components/realtime-chat";
 import clsx from "clsx";
@@ -457,31 +461,47 @@ export function ChatAction(props: {
   );
 }
 
+function ReadingMessage({
+  sessionId,
+  messageId,
+  revision,
+  ...props
+}: React.ComponentProps<typeof LongMessage> & {
+  sessionId: string;
+  messageId: string;
+  revision: string;
+}) {
+  const page = useReadingPage(sessionId, messageId, revision);
+  return <LongMessage {...props} {...page} />;
+}
+
 function useScrollToBottom(
   scrollRef: RefObject<HTMLDivElement | null>,
   isTyping: boolean,
-  messages: ChatMessage[],
+  bottom: boolean,
+  restoring: RefObject<boolean>,
 ) {
-  // for auto-scroll
-  const [autoScroll, setAutoScroll] = useState(true);
+  const [autoScroll, setAutoScroll] = useState(bottom);
   const scrollDomToBottom = useCallback(() => {
     const dom = scrollRef.current;
     if (dom) {
       requestAnimationFrame(() => {
-        if (scrollRef.current !== dom || document.body.inert) return;
+        if (
+          scrollRef.current !== dom ||
+          document.body.inert ||
+          restoring.current
+        )
+          return;
         setAutoScroll(true);
         dom.scrollTo(0, dom.scrollHeight);
       });
     }
-  }, [scrollRef]);
+  }, [scrollRef, restoring]);
 
-  // Measure the committed layout, never the previous render's DOM.
-  const lastMessagesLength = useRef(messages.length);
+  // New messages must not pull someone away from an older passage.
   useEffect(() => {
-    const grew = messages.length > lastMessagesLength.current;
-    lastMessagesLength.current = messages.length;
     const dom = scrollRef.current;
-    if (!dom || document.body.inert || (!autoScroll && !grew)) return;
+    if (!dom || document.body.inert || restoring.current || !autoScroll) return;
     const atBottom =
       Math.abs(dom.scrollHeight - dom.scrollTop - dom.clientHeight) <= 1;
     const last = dom.lastElementChild;
@@ -995,6 +1015,14 @@ export function ShortcutKeyModal(props: { onClose: () => void }) {
   );
 }
 
+function staleResponse(message: ChatMessage) {
+  return (
+    (message.streaming || message.content.length === 0) &&
+    (message.isError ||
+      new Date(message.date).getTime() < Date.now() - REQUEST_TIMEOUT_MS)
+  );
+}
+
 function ChatView() {
   type RenderMessage = ChatMessage & { preview?: boolean };
 
@@ -1014,13 +1042,15 @@ function ChatView() {
   const [isLoading, setIsLoading] = useState(false);
   const { submitKey, shouldSubmit } = useSubmitHandler();
   const scrollRef = useRef<HTMLDivElement>(null);
-  useChatPosition(scrollRef);
+  const position = useChatPosition(scrollRef, session.id);
+  const bottom = position.initial?.bottom ?? true;
   const { setAutoScroll, scrollDomToBottom } = useScrollToBottom(
     scrollRef,
     userInput !== "",
-    session.messages,
+    bottom,
+    position.restoring,
   );
-  const [hitBottom, setHitBottom] = useState(true);
+  const [hitBottom, setHitBottom] = useState(bottom);
   const isMobileScreen = useMobileScreen();
   const navigate = useNavigate();
   const [attachImages, setAttachImages] = useState<string[]>([]);
@@ -1112,7 +1142,7 @@ function ChatView() {
     setUserInput("");
     setPromptHints([]);
     if (!isMobileScreen) inputRef.current?.focus();
-    setAutoScroll(true);
+    scrollToBottom();
   };
 
   const onPromptSelect = (prompt: RenderPrompt) => {
@@ -1138,11 +1168,14 @@ function ChatView() {
   };
 
   useEffect(() => {
+    const refreshConfig =
+      config._hasHydrated &&
+      session.mask.syncGlobalConfig &&
+      !isEqual(session.mask.modelConfig, config.modelConfig);
+    if (!refreshConfig && !session.messages.some(staleResponse)) return;
     chatStore.updateTargetSession(session, (session) => {
-      const stopTiming = Date.now() - REQUEST_TIMEOUT_MS;
       session.messages.forEach((m) => {
-        // check if should stop all stale messages
-        if (m.isError || new Date(m.date).getTime() < stopTiming) {
+        if (staleResponse(m)) {
           if (m.streaming) {
             m.streaming = false;
           }
@@ -1158,12 +1191,12 @@ function ChatView() {
       });
 
       // auto sync mask config from global config
-      if (session.mask.syncGlobalConfig) {
+      if (refreshConfig) {
         session.mask.modelConfig = { ...config.modelConfig };
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session]);
+  }, [session, config._hasHydrated]);
 
   // check if should send message
   const onInputKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1355,8 +1388,14 @@ function ChatView() {
 
   const totalMessages =
     context.length + session.messages.length + preview.length;
-  const [startIndex, setStartIndex] = useState(
-    Math.max(0, totalMessages - CHAT_PAGE_SIZE),
+  const [startIndex, setStartIndex] = useState(() =>
+    readingWindow(
+      position.initial,
+      session.messages,
+      context.length,
+      totalMessages,
+      CHAT_PAGE_SIZE,
+    ),
   );
   // Clamp immediately if a sync or deletion shortens the active conversation.
   const msgRenderIndex = Math.min(
@@ -1373,22 +1412,25 @@ function ChatView() {
     3 * CHAT_PAGE_SIZE,
   );
 
+  const atEnd = msgRenderIndex + messages.length >= totalMessages;
   const onChatBodyScroll = (e: HTMLElement) => {
-    if (document.body.inert) return;
+    if (document.body.inert || position.restoring.current) return;
     const bottomHeight = e.scrollTop + e.clientHeight;
     const edgeThreshold = e.clientHeight;
 
     const isTouchTopEdge = e.scrollTop <= edgeThreshold;
     const isTouchBottomEdge = bottomHeight >= e.scrollHeight - edgeThreshold;
     const isHitBottom =
-      bottomHeight >= e.scrollHeight - (isMobileScreen ? 4 : 10);
+      atEnd && bottomHeight >= e.scrollHeight - (isMobileScreen ? 4 : 10);
 
     const prevPageMsgIndex = msgRenderIndex - CHAT_PAGE_SIZE;
     const nextPageMsgIndex = msgRenderIndex + CHAT_PAGE_SIZE;
 
-    if (isTouchTopEdge && !isTouchBottomEdge) {
+    if (isTouchTopEdge && !isTouchBottomEdge && msgRenderIndex > 0) {
+      position.preserveWindow(e);
       setMsgRenderIndex(prevPageMsgIndex);
-    } else if (isTouchBottomEdge) {
+    } else if (isTouchBottomEdge && !atEnd) {
+      position.preserveWindow(e);
       setMsgRenderIndex(nextPageMsgIndex);
     }
 
@@ -1397,6 +1439,7 @@ function ChatView() {
   };
 
   function scrollToBottom() {
+    position.cancel();
     setMsgRenderIndex(totalMessages - CHAT_PAGE_SIZE);
     scrollDomToBottom();
   }
@@ -1681,8 +1724,10 @@ function ChatView() {
         <div className={styles["chat-main"]}>
           <div className={styles["chat-body-container"]}>
             <div
-              data-nc-reader=""
               className={styles["chat-body"]}
+              data-nc-reader=""
+              data-window-start={msgRenderIndex}
+              data-at-end={atEnd ? "1" : "0"}
               ref={scrollRef}
               onScroll={(e) => onChatBodyScroll(e.currentTarget)}
               onMouseDown={() => inputRef.current?.blur()}
@@ -1698,6 +1743,11 @@ function ChatView() {
                   const isUser = message.role === "user";
                   const text = getMessageTextContent(message);
                   const isContext = msgRenderIndex + i < context.length;
+                  const track =
+                    !isContext && !message.preview && !message.streaming;
+                  const revision = track
+                    ? position.revision(message, text)
+                    : "";
                   const showActions =
                     msgRenderIndex + i > 0 &&
                     !(message.preview || message.content.length === 0) &&
@@ -1710,6 +1760,8 @@ function ChatView() {
                   return (
                     <Fragment key={message.id}>
                       <div
+                        data-reading-id={track ? message.id : undefined}
+                        data-reading-rev={revision || undefined}
                         className={
                           isUser
                             ? styles["chat-message-user"]
@@ -1729,7 +1781,11 @@ function ChatView() {
                                       getMessageTextContent(message),
                                       10,
                                     );
-                                    if (newMessage === undefined || document.body.inert) return;
+                                    if (
+                                      newMessage === undefined ||
+                                      document.body.inert
+                                    )
+                                      return;
                                     let newContent:
                                       | string
                                       | MultimodalContent[] = newMessage;
@@ -1881,7 +1937,18 @@ function ChatView() {
                           )}
                           <div className={styles["chat-message-item"]}>
                             {text.length > richTextLimit ? (
-                              <LongMessage content={text} />
+                              <ReadingMessage
+                                key={revision}
+                                sessionId={session.id}
+                                messageId={message.id}
+                                revision={revision}
+                                content={text}
+                                fontSize={fontSize}
+                                fontFamily={fontFamily}
+                                onDoubleClickCapture={() => {
+                                  if (isMobileScreen) setUserInput(text);
+                                }}
+                              />
                             ) : (
                               <Markdown
                                 key={message.streaming ? "loading" : "done"}
@@ -2001,8 +2068,6 @@ function ChatView() {
                   onInput={(e) => onInput(e.currentTarget.value)}
                   value={userInput}
                   onKeyDown={onInputKeyDown}
-                  onFocus={scrollToBottom}
-                  onClick={scrollToBottom}
                   onPaste={handlePaste}
                   rows={inputRows}
                   autoFocus={autoFocus}

@@ -13,7 +13,7 @@ import { getCSSVar, useMobileScreen } from "../utils";
 import dynamic from "next/dynamic";
 import { Path, SlotID } from "../constant";
 import { ErrorBoundary, Recovery } from "./error";
-import { RouteMonitor } from "../account/trace-panel";
+import {RouteMonitor} from "../account/trace-panel";
 
 import { getISOLang, getLang } from "../locales";
 
@@ -25,10 +25,11 @@ import {
 } from "react-router-dom";
 import { CloudProvider } from "../account/cloud-controls";
 import { SideBar } from "./sidebar";
+import { useResumeChat } from "./use-resume-chat";
 import { useAppConfig } from "../store/config";
 import { AuthPage } from "./auth";
 import { getClientConfig } from "../config/client";
-import { useAccessStore } from "../store";
+import { useAccessStore, useChatStore } from "../store";
 import clsx from "clsx";
 
 export function Loading(props: { noLogo?: boolean }) {
@@ -124,15 +125,16 @@ function useHtmlLang() {
   }, []);
 }
 
-const useHasHydrated = () => {
-  const [hasHydrated, setHasHydrated] = useState<boolean>(false);
-
+function ChatLoading() {
+  const [delayed, setDelayed] = useState(false);
   useEffect(() => {
-    setHasHydrated(true);
+    // Storage errors are handled by the account gate. A blocked database open
+    // may never reject, so leave a recovery path without overwriting data.
+    const timer = setTimeout(() => setDelayed(true), 20000);
+    return () => clearTimeout(timer);
   }, []);
-
-  return hasHydrated;
-};
+  return delayed ? <Recovery /> : <Loading />;
+}
 
 export function WindowContent(props: { children: React.ReactNode }) {
   return (
@@ -143,6 +145,7 @@ export function WindowContent(props: { children: React.ReactNode }) {
 }
 
 function Screen() {
+  useResumeChat();
   const config = useAppConfig();
   const location = useLocation();
   const isArtifact = location.pathname.includes(Path.Artifacts);
@@ -175,33 +178,19 @@ function Screen() {
           })}
         />
         <WindowContent>
-          <RouteMonitor
-            page={
-              isHome
-                ? "list"
-                : location.pathname === Path.Chat
-                ? "chat"
-                : "other"
-            }
-          />
-          <ErrorBoundary
-            key={
-              isHome || location.pathname === Path.Chat
-                ? "reader"
-                : location.pathname
-            }
-          >
-            <Routes>
-              <Route path={Path.Home} element={<Chat />} />
-              <Route path={Path.NewChat} element={<NewChat />} />
-              <Route path={Path.Masks} element={<MaskPage />} />
-              <Route path={Path.Plugins} element={<PluginPage />} />
-              <Route path={Path.SearchChat} element={<SearchChat />} />
-              <Route path={Path.Chat} element={<Chat />} />
-              <Route path={Path.Settings} element={<Settings />} />
-              <Route path={Path.McpMarket} element={<McpMarketPage />} />
-              <Route path="*" element={<Recovery />} />
-            </Routes>
+          <RouteMonitor page={isHome?"list":location.pathname===Path.Chat?"chat":"other"}/>
+          <ErrorBoundary key={isHome||location.pathname===Path.Chat?"reader":location.pathname}>
+          <Routes>
+            <Route path={Path.Home} element={<Chat />} />
+            <Route path={Path.NewChat} element={<NewChat />} />
+            <Route path={Path.Masks} element={<MaskPage />} />
+            <Route path={Path.Plugins} element={<PluginPage />} />
+            <Route path={Path.SearchChat} element={<SearchChat />} />
+            <Route path={Path.Chat} element={<Chat />} />
+            <Route path={Path.Settings} element={<Settings />} />
+            <Route path={Path.McpMarket} element={<McpMarketPage />} />
+            <Route path="*" element={<Recovery />} />
+          </Routes>
           </ErrorBoundary>
         </WindowContent>
       </>
@@ -228,9 +217,8 @@ export function Home() {
     useAccessStore.getState().fetch();
   }, []);
 
-  if (!useHasHydrated()) {
-    return <Loading />;
-  }
+  const hydrated = useChatStore((state) => state._hasHydrated);
+  if (!hydrated) return <ChatLoading />;
 
   return (
     <ErrorBoundary>

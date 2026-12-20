@@ -1,4 +1,7 @@
-import { accountStorage as safeLocalStorage } from "@/app/account/vault";
+import {
+  accountStorage as safeLocalStorage,
+  viewStorage,
+} from "@/app/account/vault";
 import {
   getMessageTextContent,
   isDalle3,
@@ -228,12 +231,13 @@ const DEFAULT_CHAT_STATE = {
   hiddenCloudIds: [] as string[],
   sessions: [createEmptySession()],
   currentSessionIndex: 0,
+  viewEpoch: 0,
   lastInput: "",
 };
 
 export const useChatStore = createPersistStore(
   DEFAULT_CHAT_STATE,
-  (set, _get) => {
+  (set, _get, setView) => {
     function get() {
       return {
         ..._get(),
@@ -277,9 +281,15 @@ export const useChatStore = createPersistStore(
       },
 
       selectSession(index: number) {
-        set({
-          currentSessionIndex: index,
-        });
+        const state = get();
+        if (
+          !state._hasHydrated ||
+          !Number.isInteger(index) ||
+          !state.sessions[index] ||
+          index === state.currentSessionIndex
+        )
+          return;
+        setView({ currentSessionIndex: index, viewEpoch: state.viewEpoch + 1 });
       },
 
       moveSession(from: number, to: number) {
@@ -389,7 +399,7 @@ export const useChatStore = createPersistStore(
 
         if (index < 0 || index >= sessions.length) {
           index = Math.min(sessions.length - 1, Math.max(0, index));
-          set(() => ({ currentSessionIndex: index }));
+          get().selectSession(index);
         }
 
         const session = sessions[index];
@@ -856,6 +866,26 @@ export const useChatStore = createPersistStore(
   {
     name: StoreKey.Chat,
     version: 3.3,
+    merge(previous, current) {
+      const state = {
+        ...current,
+        ...(previous as Partial<typeof current>),
+        viewEpoch: 0,
+      };
+      if (!Array.isArray(state.sessions) || !state.sessions.length)
+        throw new Error("Invalid chat snapshot");
+      const selected = viewStorage()?.read("selected");
+      const index = selected
+        ? state.sessions.findIndex((s) => s.id === selected)
+        : -1;
+      if (index >= 0) state.currentSessionIndex = index;
+      else if (
+        !Number.isInteger(state.currentSessionIndex) ||
+        !state.sessions[state.currentSessionIndex]
+      )
+        state.currentSessionIndex = 0;
+      return state;
+    },
     migrate(persistedState, version) {
       const state = persistedState as any;
       const newState = JSON.parse(
@@ -923,4 +953,14 @@ export const useChatStore = createPersistStore(
       return newState as any;
     },
   },
+  { readOnlyRestore: true },
 );
+
+// Observe the stable local ID, including new, restored and deleted chats.
+// An encrypted selection survives a reload without writing the chat snapshot.
+useChatStore.subscribe((next, before) => {
+  if (!next._hasHydrated) return;
+  const selected = next.sessions[next.currentSessionIndex]?.id;
+  if (selected && selected !== before.sessions[before.currentSessionIndex]?.id)
+    viewStorage()?.write("selected", selected);
+});

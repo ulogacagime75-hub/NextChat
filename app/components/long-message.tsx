@@ -6,9 +6,25 @@ import styles from "./chat.module.scss";
 // The message, clipboard action, editor, sync and backups keep the full input.
 export const richTextLimit = 16384;
 
-export function LongMessage({ content }: { content: string }) {
+type ReaderProps = {
+  content: string;
+  initialPage?: number;
+  initialOffset?: number;
+  initialRaw?: boolean;
+  onPageChange?: (page: number, offset: number, raw: boolean) => void;
+  onDoubleClickCapture?: React.MouseEventHandler<HTMLDivElement>;
+  fontSize?: number;
+  fontFamily?: string;
+};
+
+export function LongMessage(props: ReaderProps) {
+  const { content } = props;
   const pages = useMemo(() => previewPages([{ content }]), [content]);
-  const [page, setPage] = useState(0);
+  const [page, setPage] = useState(() => {
+    if (props.initialOffset === undefined) return Math.max(0, props.initialPage ?? 0);
+    const index = pages.findIndex(([part]) => part.end > props.initialOffset!);
+    return index === -1 ? pages.length - 1 : index;
+  });
   const last = pages.length - 1;
   const current = Math.min(page, last);
   const part = pages[current][0];
@@ -16,10 +32,17 @@ export function LongMessage({ content }: { content: string }) {
   function move(next: number) {
     if (document.body.inert || document.hidden) return;
     setPage(next);
+    props.onPageChange?.(next, pages[next][0].start, true);
     root.current?.scrollIntoView({ block: "start" });
   }
   return (
-    <div className={styles["long-message"]} ref={root}>
+    <div
+      className={styles["long-message"]}
+      ref={root}
+      data-reader-page={current}
+      data-reader-offset={part.start}
+      data-reader-raw="1"
+    >
       <nav aria-label="长消息翻页">
         <span aria-live="polite">
           原文 {current + 1} / {pages.length}
@@ -49,7 +72,14 @@ export function LongMessage({ content }: { content: string }) {
           末页
         </button>
       </nav>
-      <div dir="auto">{content.slice(part.start, part.end)}</div>
+      <div
+        dir="auto"
+        data-block-offset={part.start}
+        onDoubleClickCapture={props.onDoubleClickCapture}
+        style={{ fontSize: props.fontSize, fontFamily: props.fontFamily }}
+      >
+        {content.slice(part.start, part.end)}
+      </div>
     </div>
   );
 }

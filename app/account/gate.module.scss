@@ -165,3 +165,26 @@
     margin: 8px 0 14px;
   }
 }
+
+// The body stays invisible and inert, including portals. Only this fixed,
+// non-interactive message on the root can be painted before verification.
+.checking::after {
+  content: attr(data-nc-status);
+  visibility: visible;
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #f2f6f5;
+  color: #17675e;
+  font:
+    500 16px/1.6 system-ui,
+    sans-serif;
+  z-index: 2147483647;
+}
+.checking :global(dialog[open]),
+.checking :global(dialog[open])::backdrop {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none;
+}

@@ -69,8 +69,13 @@ export function scheduleCloud(
       if (stopped) return;
       busy = false;
       const code = e instanceof SyncError ? e.status : 0;
-      if (code === 401 || code === 403) recheck();
       const delay = Math.min(120000, 3000 * 2 ** Math.min(failures++, 6));
+      if (code === 401 || code === 403) {
+        // The account-ready event must not turn a persistent denial into
+        // a check -> immediate sync -> denial loop.
+        notBefore = Date.now() + delay;
+        recheck();
+      }
       if (code === 429) notBefore = Date.now() + 60000;
       status(
         code === 409

@@ -3,11 +3,14 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const lock = jest.fn();
 const unlock = jest.fn();
+const resume = jest.fn();
+const pauseVault = jest.fn(() => resume);
 jest.unstable_mockModule("@/app/account/vault", () => ({
   CHANGE_KEY: "fixture-account",
   LOCK_EVENT: "fixture-vault-error",
   lock,
   unlock,
+  pauseVault,
 }));
 jest.unstable_mockModule("@/app/components/home", () => ({
   Home: () => <div>fixture workspace</div>,
@@ -17,6 +20,7 @@ test.each([
   "lost",
   "timeout",
   "interruptedBody",
+  "serverBusy",
   "malformed",
   "revoked",
   "epoch",
@@ -26,9 +30,13 @@ test.each([
   "access",
   "switch",
   "faultDuringSave",
+  "forbidden",
+  "invalid",
 ])("foreground verification and isolation: %s", async (scenario) => {
   lock.mockClear();
   unlock.mockClear();
+  resume.mockClear();
+  pauseVault.mockClear();
   const { AccountGate } = await import("../app/account/gate");
   const originals = [
     [window, "isSecureContext"],
@@ -67,6 +75,8 @@ test.each([
   const fetchMock = jest.fn<typeof fetch>(async (_, options) => {
     actions.push(JSON.parse(String(options?.body)).action);
     if (actions.length === 3) {
+      if (scenario === "serverBusy")
+        return { ok: false, status: 502 } as Response;
       if (scenario === "timeout")
         throw new DOMException("timeout", "TimeoutError");
       if (scenario === "interruptedBody" || scenario === "malformed")
@@ -77,6 +87,13 @@ test.each([
               throw new TypeError("disconnected");
             throw new SyntaxError("not JSON");
           },
+        } as Response;
+      if (scenario === "forbidden" || scenario === "invalid")
+        return {
+          ok: false,
+          status: scenario === "forbidden" ? 403 : 401,
+          headers: new Headers({ "Content-Type": "application/json" }),
+          json: async () => ({}),
         } as Response;
       if (scenario === "limited") return { ok: false, status: 429 } as Response;
       if (scenario === "access")
@@ -160,23 +177,52 @@ test.each([
       expect(lock).not.toHaveBeenCalled();
       return;
     }
-    expect(await screen.findByText("私人空间已锁定")).toBeVisible();
+    if (
+      [
+        "lost",
+        "interruptedBody",
+        "timeout",
+        "serverBusy",
+        "epoch",
+        "revoked",
+        "switch",
+      ].includes(scenario)
+    ) {
+      await waitFor(() => expect(pauseVault).toHaveBeenCalledTimes(1));
+      const workspace = screen.getByText("fixture workspace");
+      expect(workspace).not.toBeVisible();
+      expect(document.body.inert).toBe(true);
+      expect(document.documentElement.dataset.ncStatus).toContain("正在验证");
+      if (scenario === "epoch") {
+        fireEvent(
+          window,
+          new StorageEvent("storage", { key: "fixture-account" }),
+        );
+        expect(screen.getByRole("alert")).toHaveTextContent("登录状态已变化");
+      } else if (scenario !== "switch" && scenario !== "revoked") {
+        await waitFor(() => expect(resume).toHaveBeenCalledTimes(1), {
+          timeout: 3000,
+        });
+        expect(document.body.inert).toBe(false);
+        expect(screen.getByText("fixture workspace")).toBe(workspace);
+        expect(workspace).toBeVisible();
+        expect(actions).toEqual(["session", "check", "check", "session"]);
+        expect(lock).not.toHaveBeenCalled();
+        expect(unlock).toHaveBeenCalledTimes(1);
+        return;
+      }
+    }
+    expect(
+      await screen.findByText("私人空间已锁定", {}, { timeout: 3000 }),
+    ).toBeVisible();
     expect(screen.getByRole("button", { name: "重新检查" })).toBeVisible();
     expect(screen.queryByText("fixture workspace")).toBeNull();
-    if (["lost", "interruptedBody", "timeout"].includes(scenario))
-      expect(screen.getByRole("alert")).toHaveTextContent("正在重新验证");
-    if (scenario === "epoch") {
-      fireEvent(
-        window,
-        new StorageEvent("storage", { key: "fixture-account" }),
-      );
-      expect(screen.getByRole("alert")).toHaveTextContent("登录状态已变化");
-    }
+    expect(resume).not.toHaveBeenCalled();
     if (scenario === "malformed")
       expect(screen.getByRole("alert")).toHaveTextContent("无法安全打开");
     if (scenario === "switch" || scenario === "revoked") {
       await screen.findByText(/未能确认原账号/, {}, { timeout: 3000 });
-      expect(actions).toEqual(["session", "check", "check", "check"]);
+      expect(actions).toEqual(["session", "check", "check", "session"]);
     } else {
       if (scenario === "storage" || scenario === "faultDuringSave")
         expect(screen.getByRole("alert")).toHaveTextContent("本机数据");

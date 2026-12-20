@@ -36,7 +36,7 @@ type Actions = {
 };
 const Context = createContext<Actions | null>(null);
 export function CloudProvider({ children }: { children: ReactNode }) {
-  const box = cloudVault();
+  const [box] = useState(() => cloudVault());
   const ready = useChatStore((s) => s._hasHydrated);
   const [enabled, setEnabled] = useState(
     () => !!box && accountStorage().getItem(consent) === "1",
@@ -60,7 +60,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
           {
             sessions: () => useChatStore.getState().sessions,
             hidden: () => useChatStore.getState().hiddenCloudIds,
-            active: () => !abort.signal.aborted,
+            active: () => !abort.signal.aborted && !document.body.inert,
             fresh: createEmptySession,
             apply(sessions) {
               applying = true;
@@ -82,7 +82,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       if (!applying) runner.edit();
     });
     const wake = () => {
-      if (!document.hidden) runner.wake();
+      if (!document.hidden && !document.body.inert) runner.wake();
     };
     window.addEventListener("online", wake);
     window.addEventListener("nc-account-ready", wake);

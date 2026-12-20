@@ -8,7 +8,14 @@ import {
   type ComponentType,
   type FormEvent,
 } from "react";
-import { CHANGE_KEY, LOCK_EVENT, lock, unlock, type Identity } from "./vault";
+import {
+  CHANGE_KEY,
+  LOCK_EVENT,
+  lock,
+  pauseVault,
+  unlock,
+  type Identity,
+} from "./vault";
 import { AccountContext } from "./controls";
 import { recoverSession, TemporaryFailure } from "./resume";
 import styles from "./gate.module.scss";
@@ -67,12 +74,20 @@ async function serial<T>(fn: () => Promise<T>): Promise<T> {
 function reload() {
   window.location.replace(window.location.origin + "/");
 }
+function shield(message: string) {
+  const root = document.documentElement;
+  root.classList.add(styles.checking);
+  root.dataset.ncStatus = message;
+}
 function conceal() {
+  shield("正在验证身份…");
   document.documentElement.style.visibility = "hidden";
   document.body.inert = true;
   document.body.style.opacity = "0";
 }
 function reveal() {
+  document.documentElement.classList.remove(styles.checking);
+  delete document.documentElement.dataset.ncStatus;
   document.body.inert = false;
   document.body.style.opacity = "";
   document.documentElement.style.visibility = "";
@@ -107,7 +122,16 @@ export function AccountGate({
     let stamp: string | null = null;
     let generation = 0;
     let storageFault = false;
-    let coldOffline = false;
+    let waitingForNetwork = false;
+    let recovering = false;
+    let lastVerified = 0;
+    let heartbeat: ReturnType<typeof setTimeout> | undefined;
+    function armHeartbeat() {
+      clearTimeout(heartbeat);
+      heartbeat = setTimeout(() => {
+        if (opened && !document.hidden) void check();
+      }, 120000);
+    }
     let releaseWriter: (() => void) | undefined;
     // The local chat store is persisted as one snapshot. Two writable tabs
     // could overwrite each other even when remote revisions are protected.
@@ -136,8 +160,9 @@ export function AccountGate({
     }
     function storage(e: StorageEvent) {
       if (e.key === CHANGE_KEY || e.key === null) {
-        coldOffline = false;
+        waitingForNetwork = false;
         cancelRecovery.current?.();
+        if (recovering) return fail("登录状态已变化，请重新检查。");
         if (disposed) setInfo("登录状态已变化，请重新检查。");
         changed();
       }
@@ -146,7 +171,10 @@ export function AccountGate({
       if (leaving.current || disposed) return;
       conceal();
       disposed = true;
-      if (opened) window.dispatchEvent(new Event("nc-save-draft"));
+      clearTimeout(heartbeat);
+      cancelRecovery.current?.();
+      if (opened && !recovering)
+        window.dispatchEvent(new Event("nc-save-draft"));
       opened = false;
       releaseWriter?.();
       lock();
@@ -163,40 +191,72 @@ export function AccountGate({
       else fail(message);
     }
     function recover() {
-      fail("正在重新验证账号，聊天记录已锁定。");
-      if (storageFault) return storageFailure();
+      if (disposed || leaving.current || recovering) return;
+      clearTimeout(heartbeat);
+      if (!document.body.inert) conceal();
+      window.dispatchEvent(new Event("nc-save-draft"));
+      if (disposed || storageFault) return;
+      recovering = true;
+      // Preserve the original writer, route, view and draft. Remove access to
+      // the local key immediately, including for previously captured handlers.
+      let resume: ReturnType<typeof pauseVault>;
+      try {
+        resume = pauseVault();
+      } catch {
+        return storageFailure();
+      }
       const current = () =>
+        !disposed &&
+        opened &&
         !storageFault &&
         !leaving.current &&
         stamp === epoch() &&
         !stamp?.startsWith("locked:");
-      cancelRecovery.current = recoverSession(
+      cancelRecovery.current = recoverSession<Identity>(
         () =>
           serial(async () => {
-            if (!current() || document.hidden) return false;
-            const { res, data } = await request("check");
-            return res.ok && res.status === 200 && data?.id === uid;
+            if (!current()) return false;
+            if (document.hidden || navigator.onLine === false)
+              throw new TemporaryFailure();
+            const { res, data } = await request("session");
+            if (res.status === 429) {
+              fail("验证请求过于频繁，请稍候一分钟再检查。");
+              return false;
+            }
+            return res.ok && res.status === 200 && data?.id === uid
+              ? data
+              : false;
           }),
         current,
-        reload,
-        setInfo,
+        (identity) => {
+          resume(identity);
+          recovering = false;
+          cancelRecovery.current = undefined;
+          show();
+        },
+        shield,
+        () => fail("未能确认原账号。请检查网络或站点访问权限，再点重新检查。"),
       );
     }
     function show() {
       if (!document.hidden && !leaving.current && !disposed) {
+        lastVerified = Date.now();
+        armHeartbeat();
         const returning = document.body.inert;
         reveal();
         if (returning) window.dispatchEvent(new Event("nc-account-ready"));
       }
     }
     async function check() {
-      if (disposed || leaving.current || checking) return;
+      if (disposed || leaving.current || checking || recovering) return;
+      if (opened && navigator.onLine === false) return recover();
       checking = true;
       const started = generation;
       try {
         if (!navigator.locks || !window.isSecureContext) throw Error();
         await serial(async () => {
           if (disposed || leaving.current) return;
+          if (opened && document.hidden) return;
           const start = epoch();
           if (start?.startsWith("locked:")) {
             if (opened) return changed();
@@ -206,10 +266,10 @@ export function AccountGate({
           const { res, data } = await request(opened ? "check" : "session");
           if (disposed || leaving.current) return;
           if (epoch() !== start) return changed();
-          if (!res.ok) {
+          if (!res.ok || res.status !== 200) {
             if (res.status === 429)
               return fail("验证请求过于频繁，请稍候一分钟再检查。");
-            if (opened) return changed();
+            if (opened) return fail("登录可能已失效，请重新检查或退出登录。");
             if (res.status === 401) {
               setMode("login");
               return;
@@ -223,7 +283,8 @@ export function AccountGate({
           }
           const identity = data as Identity;
           if (opened) {
-            if (identity.id !== uid || stamp !== start) return changed();
+            if (identity.id !== uid || stamp !== start)
+              return fail("未能确认原账号。请重新登录。");
             if (started === generation) show();
             return;
           }
@@ -257,12 +318,12 @@ export function AccountGate({
         if (disposed || leaving.current) return;
         if (opened && error instanceof TemporaryFailure) return recover();
         if (error instanceof TemporaryFailure) {
-          coldOffline = navigator.onLine === false;
-          return fail(
-            coldOffline
-              ? "当前离线。联网后会自动验证账号。"
-              : "暂时无法连接认证服务，请稍后重新检查。",
-          );
+          if (navigator.onLine === false) {
+            setInfo("当前离线。联网后会自动验证账号。");
+            waitingForNetwork = true;
+            return;
+          }
+          return fail("暂时无法连接认证服务，请稍后重新检查。");
         }
         if (error instanceof AccessPage)
           return fail("站点访问验证可能已过期，请重新检查站点权限。");
@@ -275,59 +336,76 @@ export function AccountGate({
         if (opened && started !== generation && !document.hidden) void check();
       }
     }
-    function visibility() {
-      if (coldOffline && !document.hidden && navigator.onLine)
-        return reconnect();
+    function hide() {
       if (disposed || leaving.current) return;
-      if (document.hidden) {
-        generation++;
-        if (!opened) return;
-        conceal();
-        window.dispatchEvent(new Event("nc-save-draft"));
-      } else if (opened) void check();
+      generation++;
+      clearTimeout(heartbeat);
+      if (!opened || document.body.inert) return;
+      conceal();
+      window.dispatchEvent(new Event("nc-save-draft"));
     }
-    function pagehide() {
-      if (opened) conceal();
+    function visibility() {
+      if (document.hidden) return hide();
+      if (waitingForNetwork) return reconnect();
+      if (opened && document.body.inert) void check();
     }
     function pageshow(event: PageTransitionEvent) {
-      if (event.persisted) changed();
+      // A discarded document obtains its own session on startup. A cached
+      // document must not trust a response from before pagehide.
+      if (event.persisted && opened && !document.hidden) {
+        if (!document.body.inert) hide();
+        void check();
+      }
     }
     function reconnect() {
-      if (
-        coldOffline &&
-        !storageFault &&
-        !leaving.current &&
-        !document.hidden
+      if (document.hidden || !navigator.onLine || disposed || leaving.current)
+        return;
+      if (waitingForNetwork) {
+        waitingForNetwork = false;
+        setInfo("");
+        void check();
+      } else if (
+        opened &&
+        (document.body.inert || Date.now() - lastVerified > 1000)
       ) {
-        coldOffline = false;
-        return reload();
+        void check();
       }
-      if (opened && !document.hidden) void check();
     }
     function syncDenied() {
-      if (opened) void check();
+      if (!opened || document.hidden || disposed || leaving.current) return;
+      if (!document.body.inert) {
+        conceal();
+        window.dispatchEvent(new Event("nc-save-draft"));
+      }
+      void check();
     }
+    // Document-level chat shortcuts can otherwise run even with inert inputs.
+    function guardInput(event: Event) {
+      if (document.body.inert) event.stopImmediatePropagation();
+    }
+    window.addEventListener("keydown", guardInput, true);
+    window.addEventListener("keyup", guardInput, true);
     window.addEventListener("online", reconnect);
     window.addEventListener("nc-check-account", syncDenied);
     window.addEventListener("storage", storage);
     window.addEventListener(LOCK_EVENT, storageFailure);
-    window.addEventListener("pagehide", pagehide);
+    window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", pageshow);
     document.addEventListener("visibilitychange", visibility);
-    const timer = setInterval(() => {
-      if (opened && !document.hidden) void check();
-    }, 120000);
     void check();
     return () => {
       disposed = true;
       cancelRecovery.current?.();
+      if (opened) lock();
       releaseWriter?.();
+      window.removeEventListener("keydown", guardInput, true);
+      window.removeEventListener("keyup", guardInput, true);
       window.removeEventListener("online", reconnect);
       window.removeEventListener("nc-check-account", syncDenied);
-      clearInterval(timer);
+      clearTimeout(heartbeat);
       window.removeEventListener("storage", storage);
       window.removeEventListener(LOCK_EVENT, storageFailure);
-      window.removeEventListener("pagehide", pagehide);
+      window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", pageshow);
       document.removeEventListener("visibilitychange", visibility);
     };
@@ -430,6 +508,7 @@ export function AccountGate({
           <span aria-hidden> N </span>NextChat · 私人空间
         </div>
         <h1>{title}</h1>
+        {mode === "loading" && info && <p role="status">{info}</p>}
         {mode === "login" && <p>仅限受邀账号。支持 QQ 邮箱。</p>}
         {mode === "blocked" ? (
           <>

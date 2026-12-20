@@ -19,11 +19,56 @@ function createVault(identity: Identity) {
     !/^[\da-f]{64}$/i.test(identity.vault)
   )
     throw Error("Invalid identity");
-  const prefix = "nc:v1:" + identity.id + ":";
+  const owner = identity.id;
+  const enabled = !!identity.cloud;
+  const prefix = "nc:v1:" + owner + ":";
   const key = hexToBytes(identity.vault);
   const { store: db, close: disconnect } = privateStore(prefix + "data");
   const encoder = new TextEncoder();
   let locked = false;
+  // A temporary outage must erase the working key too. Keep only a
+  // domain-separated authentication tag so a different key cannot resume
+  // this in-memory store or overwrite the user's existing ciphertext.
+  let pending: Promise<void> | undefined;
+  let release: (() => void) | undefined;
+  function settle() {
+    pending = undefined;
+    release?.();
+    release = undefined;
+  }
+  function pause() {
+    if (locked || pending) throw Error("Locked");
+    const proof = seal("resume:v1", "");
+    key.fill(0);
+    const wait = new Promise<void>((done) => {
+      release = done;
+    });
+    pending = wait;
+    return (next: Identity) => {
+      if (locked || pending !== wait) throw Error("Locked");
+      if (
+        next.id !== owner ||
+        !!next.cloud !== enabled ||
+        typeof next.vault !== "string" ||
+        !/^[a-f0-9]{64}$/i.test(next.vault)
+      )
+        return fail();
+      const bytes = hexToBytes(next.vault);
+      try {
+        key.set(bytes);
+        xchacha20poly1305(
+          key,
+          proof.subarray(0, 24),
+          encoder.encode(prefix + "resume:v1"),
+        ).decrypt(proof.subarray(24));
+      } catch {
+        return fail();
+      } finally {
+        bytes.fill(0);
+      }
+      settle();
+    };
+  }
   function fail(): never {
     if (!locked) {
       close();
@@ -35,10 +80,11 @@ function createVault(identity: Identity) {
   function close() {
     locked = true;
     key.fill(0);
+    settle();
     disconnect();
   }
   function seal(name: string, text: string) {
-    if (locked) throw Error("Locked");
+    if (locked || pending) throw Error("Locked");
     const nonce = crypto.getRandomValues(new Uint8Array(24));
     const bytes = xchacha20poly1305(
       key,
@@ -51,7 +97,7 @@ function createVault(identity: Identity) {
     return result;
   }
   function open(name: string, data: Uint8Array) {
-    if (locked) throw Error("Locked");
+    if (locked || pending) throw Error("Locked");
     const decrypted = xchacha20poly1305(
       key,
       data.subarray(0, 24),
@@ -63,7 +109,7 @@ function createVault(identity: Identity) {
   }
   const local = {
     getItem(name: string) {
-      if (locked) return null;
+      if (locked || pending) return null;
       try {
         const data = window.localStorage.getItem(prefix + name);
         return data === null
@@ -77,7 +123,7 @@ function createVault(identity: Identity) {
       }
     },
     setItem(name: string, value: string) {
-      if (locked) return;
+      if (locked || pending) return;
       try {
         const bytes = seal("local:" + name, value);
         let str = "";
@@ -89,19 +135,21 @@ function createVault(identity: Identity) {
       }
     },
     removeItem(name: string) {
-      if (!locked) window.localStorage.removeItem(prefix + name);
+      if (!locked && !pending) window.localStorage.removeItem(prefix + name);
     },
     clear() {
-      if (locked) return;
+      if (locked || pending) return;
       for (const name of Object.keys(window.localStorage))
         if (name.startsWith(prefix)) window.localStorage.removeItem(name);
     },
   };
   const records = {
     async read(name: string) {
+      while (pending) await pending;
       if (locked) return null;
       try {
         const value = await get<Uint8Array>(name, db);
+        while (pending) await pending;
         if (locked || value === undefined) return null;
         return open("db:" + name, value);
       } catch {
@@ -109,6 +157,7 @@ function createVault(identity: Identity) {
       }
     },
     async write(name: string, value: string) {
+      while (pending) await pending;
       if (locked) return;
       try {
         await set(name, seal("db:" + name, value), db);
@@ -117,22 +166,22 @@ function createVault(identity: Identity) {
       }
     },
     async remove(name: string) {
-      if (!locked) await del(name, db);
+      if (!locked && !pending) await del(name, db);
     },
     async clear() {
-      if (!locked) await clear(db);
+      if (!locked && !pending) await clear(db);
     },
   };
   // Separate authenticated-data domain from local storage and bind every
   // envelope to the owner, logical session, revision and snapshot type.
-  const cloud = identity.cloud
+  const cloud = enabled
     ? {
-        owner: identity.id,
+        owner,
         async tag(id: string, text: string) {
-          if (locked) throw Error("Locked");
-          return tagFor(key, identity.id, id, text);
+          if (locked || pending) throw Error("Locked");
+          return tagFor(key, owner, id, text);
         },
-        active: () => !locked,
+        active: () => !locked && !pending,
         encrypt(label: string, text: string) {
           const bytes = seal("cloud:v1:" + label, text);
           let raw = "";
@@ -148,7 +197,7 @@ function createVault(identity: Identity) {
         },
       }
     : undefined;
-  return { local, records, close, cloud };
+  return { local, records, close, cloud, pause };
 }
 
 // A document can open exactly one vault. Switching always creates a new document.
@@ -157,6 +206,10 @@ let current: ReturnType<typeof createVault> | undefined;
 export function unlock(identity: Identity) {
   if (current) throw Error("Reload to switch accounts");
   current = createVault(identity);
+}
+export function pauseVault() {
+  if (!current) throw Error("Locked");
+  return current.pause();
 }
 export function lock() {
   current?.close();

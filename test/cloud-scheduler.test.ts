@@ -108,3 +108,23 @@ test("aborted worker never reports a successful backup after locking", async () 
   expect(report).toHaveBeenCalledTimes(1);
   expect(jest.getTimerCount()).toBe(0);
 });
+
+test("foreground wake after auth checks never bypasses denied sync backoff", async () => {
+  const { r, run, check } = fixture();
+  run
+    .mockRejectedValueOnce(new SyncError(401))
+    .mockRejectedValueOnce(new SyncError(403));
+  await r.start();
+  for (const [calls, delay] of [
+    [1, 3000],
+    [2, 6000],
+  ]) {
+    r.wake();
+    await jest.advanceTimersByTimeAsync(delay - 1);
+    expect(run).toHaveBeenCalledTimes(calls);
+    await jest.advanceTimersByTimeAsync(1);
+  }
+  expect(run).toHaveBeenCalledTimes(3);
+  expect(check).toHaveBeenCalledTimes(2);
+  r.stop();
+});

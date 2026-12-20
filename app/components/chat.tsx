@@ -1,5 +1,6 @@
 import { accountStorage as safeLocalStorage } from "@/app/account/vault";
 import { messageWindow } from "../utils/message-window";
+import { useChatPosition } from "./use-chat-position";
 import { useChatDraft } from "./use-chat-draft";
 import { useDebouncedCallback } from "use-debounce";
 import React, {
@@ -321,12 +322,14 @@ export function PromptHints(props: {
   const selectedRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setSelectIndex(0);
-  }, [props.prompts.length]);
-
-  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (noPrompts || e.metaKey || e.altKey || e.ctrlKey) {
+      if (
+        document.body.inert ||
+        noPrompts ||
+        e.metaKey ||
+        e.altKey ||
+        e.ctrlKey
+      ) {
         return;
       }
       // arrow up / down to select prompt
@@ -464,7 +467,7 @@ function useScrollToBottom(
     const dom = scrollRef.current;
     if (dom) {
       requestAnimationFrame(() => {
-        if (scrollRef.current !== dom) return;
+        if (scrollRef.current !== dom || document.body.inert) return;
         setAutoScroll(true);
         dom.scrollTo(0, dom.scrollHeight);
       });
@@ -477,7 +480,7 @@ function useScrollToBottom(
     const grew = messages.length > lastMessagesLength.current;
     lastMessagesLength.current = messages.length;
     const dom = scrollRef.current;
-    if (!dom || (!autoScroll && !grew)) return;
+    if (!dom || document.body.inert || (!autoScroll && !grew)) return;
     const atBottom =
       Math.abs(dom.scrollHeight - dom.scrollTop - dom.clientHeight) <= 1;
     const last = dom.lastElementChild;
@@ -1010,6 +1013,7 @@ function ChatView() {
   const [isLoading, setIsLoading] = useState(false);
   const { submitKey, shouldSubmit } = useSubmitHandler();
   const scrollRef = useRef<HTMLDivElement>(null);
+  useChatPosition(scrollRef);
   const { setAutoScroll, scrollDomToBottom } = useScrollToBottom(
     scrollRef,
     userInput !== "",
@@ -1369,6 +1373,7 @@ function ChatView() {
   );
 
   const onChatBodyScroll = (e: HTMLElement) => {
+    if (document.body.inert) return;
     const bottomHeight = e.scrollTop + e.clientHeight;
     const edgeThreshold = e.clientHeight;
 
@@ -1945,6 +1950,7 @@ function ChatView() {
             </div>
             <div className={styles["chat-input-panel"]}>
               <PromptHints
+                key={promptHints.length}
                 prompts={promptHints}
                 onPromptSelect={onPromptSelect}
               />

@@ -7,9 +7,10 @@ let cancel: () => void;
 const probe = jest.fn<() => Promise<boolean>>();
 const current = jest.fn<() => boolean>();
 const reopen = jest.fn<() => void>();
+const failed = jest.fn<() => void>();
 const report = jest.fn<(text: string) => void>();
 const start = () => {
-  cancel = recoverSession(probe, current, reopen, report);
+  cancel = recoverSession(probe, current, reopen, report, failed);
 };
 const tick = (ms: number) => jest.advanceTimersByTimeAsync(ms);
 beforeEach(() => {
@@ -22,6 +23,7 @@ beforeEach(() => {
   current.mockReset().mockReturnValue(true);
   reopen.mockClear();
   report.mockClear();
+  failed.mockClear();
 });
 afterEach(() => {
   cancel?.();
@@ -98,4 +100,16 @@ test("discard success from a previous foreground interval", async () => {
   await tick(3000);
   expect(probe).toHaveBeenCalledTimes(2);
   expect(reopen).toHaveBeenCalledTimes(1);
+});
+
+test("long disconnection closes the suspended workspace with no requests", async () => {
+  online = false;
+  start();
+  await tick(180001);
+  online = true;
+  window.dispatchEvent(new Event("online"));
+  await tick(5000);
+  expect(failed).toHaveBeenCalledTimes(1);
+  expect(probe).not.toHaveBeenCalled();
+  expect(reopen).not.toHaveBeenCalled();
 });

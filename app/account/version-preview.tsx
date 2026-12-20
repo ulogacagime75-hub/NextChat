@@ -9,7 +9,7 @@ const pageSize = 4096;
 const maxRows = 32;
 type Slice = { index: number; start: number; end: number };
 
-export function previewPages(messages: TextChat["messages"]) {
+export function previewPages(messages: readonly { content: string }[]) {
   const pages: Slice[][] = [];
   let remaining = 0;
   for (let index = 0; index < messages.length; index++) {

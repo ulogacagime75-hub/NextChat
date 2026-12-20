@@ -449,6 +449,36 @@
   transition: all ease 0.3s;
 }
 
+.long-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  nav {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 0;
+    background: var(--white);
+    font-size: 12px;
+    white-space: nowrap;
+    user-select: none;
+  }
+  button {
+    background: var(--second);
+    color: var(--black);
+    padding: 6px;
+    border-radius: 6px;
+    border: 0;
+    cursor: pointer;
+    &:disabled {
+      opacity: 0.45;
+    }
+  }
+}
+
 .chat-message-audio {
   display: flex;
   align-items: center;

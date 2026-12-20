@@ -223,6 +223,45 @@
   opacity: 1;
 }
 
+.chat-item.chat-touch {
+  display: flex;
+  align-items: stretch;
+  padding: 0;
+  content-visibility: visible;
+
+  .chat-grip {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    flex-shrink: 0;
+    opacity: 0.65;
+  }
+
+  .chat-open {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    padding: 10px 24px 10px 0;
+    text-align: start;
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    touch-action: pan-y pinch-zoom;
+    cursor: pointer;
+  }
+
+  .chat-open:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+  }
+
+  .chat-item-delete {
+    opacity: 0.55;
+    transform: none;
+    padding: 4px;
+  }
+}
+
 .chat-item-info {
   display: flex;
   justify-content: space-between;

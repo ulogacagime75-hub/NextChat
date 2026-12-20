@@ -125,12 +125,19 @@ export function AccountGate({
     let waitingForNetwork = false;
     let recovering = false;
     let lastVerified = 0;
+    let hiddenAt: number | undefined;
+    let needsProof = true;
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    function cancelGrace() {
+      clearTimeout(grace);
+      grace = undefined;
+    }
     let heartbeat: ReturnType<typeof setTimeout> | undefined;
-    function armHeartbeat() {
+    function armHeartbeat(delay = 120000) {
       clearTimeout(heartbeat);
       heartbeat = setTimeout(() => {
         if (opened && !document.hidden) void check();
-      }, 120000);
+      }, delay);
     }
     let releaseWriter: (() => void) | undefined;
     // The local chat store is persisted as one snapshot. Two writable tabs
@@ -171,6 +178,7 @@ export function AccountGate({
       if (leaving.current || disposed) return;
       conceal();
       disposed = true;
+      cancelGrace();
       clearTimeout(heartbeat);
       cancelRecovery.current?.();
       if (opened && !recovering)
@@ -192,6 +200,8 @@ export function AccountGate({
     }
     function recover() {
       if (disposed || leaving.current || recovering) return;
+      cancelGrace();
+      needsProof = true;
       clearTimeout(heartbeat);
       if (!document.body.inert) conceal();
       window.dispatchEvent(new Event("nc-save-draft"));
@@ -240,6 +250,9 @@ export function AccountGate({
     }
     function show() {
       if (!document.hidden && !leaving.current && !disposed) {
+        cancelGrace();
+        hiddenAt = undefined;
+        needsProof = false;
         lastVerified = Date.now();
         armHeartbeat();
         const returning = document.body.inert;
@@ -336,18 +349,86 @@ export function AccountGate({
         if (opened && started !== generation && !document.hidden) void check();
       }
     }
-    function hide() {
+    function hide(event?: Event) {
       if (disposed || leaving.current) return;
+      if (event?.type === "pagehide" || checking || recovering)
+        needsProof = true;
+      cancelGrace();
       generation++;
       clearTimeout(heartbeat);
       if (!opened || document.body.inert) return;
+      hiddenAt = Date.now();
       conceal();
       window.dispatchEvent(new Event("nc-save-draft"));
+    }
+    // This is a view-only grace period for the already unlocked document.
+    // A cached return never renews lastVerified or grants API access.
+    function shortReturn() {
+      if (
+        hiddenAt === undefined ||
+        needsProof ||
+        checking ||
+        recovering ||
+        disposed ||
+        leaving.current ||
+        storageFault ||
+        !navigator.onLine
+      )
+        return false;
+      const now = Date.now();
+      const age = now - lastVerified;
+      const away = now - hiddenAt;
+      if (away < 0 || away > 15000 || age < away || age >= 60000) return false;
+      try {
+        if (stamp !== epoch() || stamp?.startsWith("locked:")) return false;
+      } catch {
+        storageFailure();
+        return true;
+      }
+      hiddenAt = undefined;
+      const cycle = generation;
+      // Coalesce quick switches until 15 s after the original verification.
+      // Longer foreground sessions recheck immediately in the background.
+      const delay = Math.max(0, 15000 - age);
+      grace = setTimeout(
+        () => {
+          grace = undefined;
+          if (
+            cycle !== generation ||
+            disposed ||
+            leaving.current ||
+            document.hidden ||
+            document.body.inert
+          )
+            return;
+          conceal();
+          window.dispatchEvent(new Event("nc-save-draft"));
+          void check();
+        },
+        Math.min(60000 - age, delay + 1500),
+      );
+      reveal();
+      if (delay) armHeartbeat(delay);
+      else void check();
+      window.dispatchEvent(new Event("nc-account-ready"));
+      return true;
     }
     function visibility() {
       if (document.hidden) return hide();
       if (waitingForNetwork) return reconnect();
-      if (opened && document.body.inert) void check();
+      if (opened && document.body.inert && !shortReturn()) void check();
+    }
+    function offline() {
+      needsProof = true;
+      if (grace !== undefined) {
+        cancelGrace();
+        if (!document.hidden && !disposed && !leaving.current) {
+          generation++;
+          conceal();
+          window.dispatchEvent(new Event("nc-save-draft"));
+          if (!checking) void check();
+        }
+      }
     }
     function pageshow(event: PageTransitionEvent) {
       // A discarded document obtains its own session on startup. A cached
@@ -372,7 +453,10 @@ export function AccountGate({
       }
     }
     function syncDenied() {
+      needsProof = true;
+      cancelGrace();
       if (!opened || document.hidden || disposed || leaving.current) return;
+      if (checking) generation++;
       if (!document.body.inert) {
         conceal();
         window.dispatchEvent(new Event("nc-save-draft"));
@@ -386,6 +470,7 @@ export function AccountGate({
     window.addEventListener("keydown", guardInput, true);
     window.addEventListener("keyup", guardInput, true);
     window.addEventListener("online", reconnect);
+    window.addEventListener("offline", offline);
     window.addEventListener("nc-check-account", syncDenied);
     window.addEventListener("storage", storage);
     window.addEventListener(LOCK_EVENT, storageFailure);
@@ -395,12 +480,14 @@ export function AccountGate({
     void check();
     return () => {
       disposed = true;
+      cancelGrace();
       cancelRecovery.current?.();
       if (opened) lock();
       releaseWriter?.();
       window.removeEventListener("keydown", guardInput, true);
       window.removeEventListener("keyup", guardInput, true);
       window.removeEventListener("online", reconnect);
+      window.removeEventListener("offline", offline);
       window.removeEventListener("nc-check-account", syncDenied);
       clearTimeout(heartbeat);
       window.removeEventListener("storage", storage);

@@ -139,7 +139,14 @@ test.each([
   });
   window.addEventListener("nc-save-draft", save);
   global.fetch = fetchMock;
+  // These cases exercise a long lock, outside the short return window.
+  const realNow = Date.now;
+  let elapsed = 0;
+  const clock = jest
+    .spyOn(Date, "now")
+    .mockImplementation(() => realNow() + elapsed);
   const visibility = (next: boolean) => {
+    if (!next) elapsed += 120000;
     hidden = next;
     fireEvent(document, new Event("visibilitychange"));
   };
@@ -239,6 +246,7 @@ test.each([
     expect(unlock).toHaveBeenCalledTimes(1);
     expect(lock).toHaveBeenCalledTimes(1);
   } finally {
+    clock.mockRestore();
     view.unmount();
     root.visibility = previous;
     window.removeEventListener("nc-save-draft", save);

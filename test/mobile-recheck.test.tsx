@@ -100,7 +100,13 @@ test("retain the same chat, writer, draft and position through lock screen, offl
         deny ? {} : action === "session" ? fixture : { id: fixture.id },
     } as Response;
   });
+  const now = Date.now;
+  let elapsed = 0;
+  const clock = jest
+    .spyOn(Date, "now")
+    .mockImplementation(() => now() + elapsed);
   const vis = (v: boolean) => {
+    if (!v) elapsed += 120000;
     hidden = v;
     fireEvent(document, new Event("visibilitychange"));
   };
@@ -187,6 +193,7 @@ test("retain the same chat, writer, draft and position through lock screen, offl
     });
     expect(released).toBe(1);
   } finally {
+    clock.mockRestore();
     view.unmount();
     restore.forEach((fn) => fn());
     document.body.inert = false;

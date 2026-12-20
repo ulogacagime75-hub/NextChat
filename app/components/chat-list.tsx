@@ -1,4 +1,5 @@
 import DeleteIcon from "../icons/delete.svg";
+import DragIcon from "../icons/drag.svg";
 
 import styles from "./home.module.scss";
 import {
@@ -30,6 +31,7 @@ export function ChatItem(props: {
   id: string;
   index: number;
   narrow?: boolean;
+  mobile: boolean;
   mask: Mask;
 }) {
   const draggableRef = useRef<HTMLDivElement | null>(null);
@@ -42,26 +44,39 @@ export function ChatItem(props: {
   }, [props.selected]);
 
   const { pathname: currentPath } = useLocation();
+  const Details = props.mobile ? "button" : "div";
   return (
     <Draggable draggableId={`${props.id}`} index={props.index}>
       {(provided) => (
         <div
           className={clsx(styles["chat-item"], {
+            [styles["chat-touch"]]: props.mobile,
             [styles["chat-item-selected"]]:
               props.selected &&
               (currentPath === Path.Chat || currentPath === Path.Home),
           })}
-          onClick={props.onClick}
+          onClick={props.mobile ? undefined : props.onClick}
           ref={(ele) => {
             draggableRef.current = ele;
             provided.innerRef(ele);
           }}
           {...provided.draggableProps}
-          {...provided.dragHandleProps}
+          {...(props.mobile ? {} : provided.dragHandleProps)}
           title={`${props.title}\n${Locale.ChatItem.ChatItemCount(
             props.count,
           )}`}
         >
+          {/* A touch held for 120 ms starts a drag and cancels click.
+              Keep that sensor off the session open target. */}
+          {props.mobile && (
+            <span
+              className={styles["chat-grip"]}
+              {...provided.dragHandleProps}
+              aria-label="拖动调整会话顺序"
+            >
+              <DragIcon />
+            </span>
+          )}
           {props.narrow ? (
             <div className={styles["chat-item-narrow"]}>
               <div className={clsx(styles["chat-item-avatar"], "no-dark")}>
@@ -75,15 +90,23 @@ export function ChatItem(props: {
               </div>
             </div>
           ) : (
-            <>
-              <div className={styles["chat-item-title"]}>{props.title}</div>
-              <div className={styles["chat-item-info"]}>
-                <div className={styles["chat-item-count"]}>
+            <Details
+              {...(props.mobile
+                ? {
+                    type: "button" as const,
+                    className: styles["chat-open"],
+                    onClick: props.onClick,
+                  }
+                : {})}
+            >
+              <span className={styles["chat-item-title"]}>{props.title}</span>
+              <span className={styles["chat-item-info"]}>
+                <span className={styles["chat-item-count"]}>
                   {Locale.ChatItem.ChatItemCount(props.count)}
-                </div>
-                <div className={styles["chat-item-date"]}>{props.time}</div>
-              </div>
-            </>
+                </span>
+                <span className={styles["chat-item-date"]}>{props.time}</span>
+              </span>
+            </Details>
           )}
 
           <div
@@ -149,9 +172,11 @@ export function ChatList(props: { narrow?: boolean }) {
                 id={item.id}
                 index={i}
                 selected={i === selectedIndex}
+                mobile={isMobileScreen}
                 onClick={() => {
-                  navigate(Path.Chat);
+                  if (document.hidden || document.body.inert) return;
                   selectSession(i);
+                  navigate(Path.Chat);
                 }}
                 onDelete={async () => {
                   if (

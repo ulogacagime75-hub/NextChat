@@ -74,7 +74,8 @@ export function CloudProvider({ children }: { children: ReactNode }) {
           id,
         ),
       setProgress,
-      () => navigator.onLine !== false && !document.hidden,
+      () =>
+        navigator.onLine !== false && !document.hidden && !document.body.inert,
       () => window.dispatchEvent(new Event("nc-check-account")),
     );
     const unsubscribe = useChatStore.subscribe(() => {
@@ -84,6 +85,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       if (!document.hidden) runner.wake();
     };
     window.addEventListener("online", wake);
+    window.addEventListener("nc-account-ready", wake);
     window.addEventListener("offline", wake);
     document.addEventListener("visibilitychange", wake);
     const cancel = () => {
@@ -97,6 +99,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       running.current = null;
       unsubscribe();
       window.removeEventListener("online", wake);
+      window.removeEventListener("nc-account-ready", wake);
       window.removeEventListener("offline", wake);
       document.removeEventListener("visibilitychange", wake);
     };

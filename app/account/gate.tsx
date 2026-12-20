@@ -2,6 +2,7 @@
 
 import {
   useEffect,
+  useLayoutEffect,
   useState,
   useRef,
   type ComponentType,
@@ -9,6 +10,7 @@ import {
 } from "react";
 import { CHANGE_KEY, LOCK_EVENT, lock, unlock, type Identity } from "./vault";
 import { AccountContext } from "./controls";
+import { recoverSession, TemporaryFailure } from "./resume";
 import styles from "./gate.module.scss";
 
 type Mode = "loading" | "login" | "recover" | "reset" | "blocked";
@@ -18,7 +20,17 @@ function publish(kind: string) {
   localStorage.setItem(CHANGE_KEY, kind + ":" + crypto.randomUUID());
 }
 class AccessPage extends Error {}
+function connectionFailure(error: unknown): never {
+  if (
+    error instanceof TypeError ||
+    ((error instanceof Error || error instanceof DOMException) &&
+      (error.name === "TimeoutError" || error.name === "AbortError"))
+  )
+    throw new TemporaryFailure();
+  throw error;
+}
 async function request(action: string, fields: Record<string, string> = {}) {
+  const validation = action === "session" || action === "check";
   const res = await fetch(accountPath, {
     method: "POST",
     credentials: "same-origin",
@@ -26,7 +38,9 @@ async function request(action: string, fields: Record<string, string> = {}) {
     headers: { "Content-Type": "application/json", "X-NextChat-Account": "1" },
     body: JSON.stringify({ action, ...fields }),
     signal: AbortSignal.timeout(25000),
-  });
+  }).catch(validation ? connectionFailure : undefined);
+  if (validation && [500, 502, 503, 504].includes(res.status))
+    throw new TemporaryFailure();
   // The edge limiter can return a non-JSON 429 response.
   if (res.status === 429) return { res, data: {} };
   // Private access can expire before the app receives the request.
@@ -40,17 +54,28 @@ async function request(action: string, fields: Record<string, string> = {}) {
   ) {
     throw new AccessPage();
   }
-  const data = await res.json();
+  // A mobile connection may drop after the headers arrived. Never retry
+  // a denial, malformed JSON or a submission containing credentials.
+  const data = await res
+    .json()
+    .catch(validation && res.ok ? connectionFailure : undefined);
   return { res, data };
 }
-function serial<T>(fn: () => Promise<T>) {
-  return navigator.locks.request("nc-account", fn);
+async function serial<T>(fn: () => Promise<T>): Promise<T> {
+  return await navigator.locks.request("nc-account", fn);
 }
 function reload() {
   window.location.replace(window.location.origin + "/");
 }
 function conceal() {
   document.documentElement.style.visibility = "hidden";
+  document.body.inert = true;
+  document.body.style.opacity = "0";
+}
+function reveal() {
+  document.body.inert = false;
+  document.body.style.opacity = "";
+  document.documentElement.style.visibility = "";
 }
 function leave() {
   conceal();
@@ -69,12 +94,20 @@ export function AccountGate({
   const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
   const leaving = useRef(false);
+  const cancelRecovery = useRef<(() => void) | undefined>(undefined);
+  // Do not uncover the previous React tree between locking and unmounting it.
+  useLayoutEffect(() => {
+    if (!Home && mode === "blocked") reveal();
+  }, [Home, mode]);
   useEffect(() => {
     let disposed = false,
       opened = false,
       checking = false,
       uid = "";
     let stamp: string | null = null;
+    let generation = 0;
+    let storageFault = false;
+    let coldOffline = false;
     let releaseWriter: (() => void) | undefined;
     // The local chat store is persisted as one snapshot. Two writable tabs
     // could overwrite each other even when remote revisions are protected.
@@ -102,29 +135,64 @@ export function AccountGate({
       reload();
     }
     function storage(e: StorageEvent) {
-      if (e.key === CHANGE_KEY || e.key === null) changed();
+      if (e.key === CHANGE_KEY || e.key === null) {
+        coldOffline = false;
+        cancelRecovery.current?.();
+        if (disposed) setInfo("登录状态已变化，请重新检查。");
+        changed();
+      }
     }
-    function fail() {
+    function fail(message: string) {
       if (leaving.current || disposed) return;
+      conceal();
+      disposed = true;
       if (opened) window.dispatchEvent(new Event("nc-save-draft"));
       opened = false;
-      disposed = true;
       releaseWriter?.();
       lock();
-      document.documentElement.style.visibility = "";
       setHome(null);
       setMode("blocked");
-      setInfo(
-        "无法安全打开本地数据。请保留浏览器数据，检查网络和存储权限后重试。",
+      setInfo(message);
+    }
+    function storageFailure() {
+      storageFault = true;
+      cancelRecovery.current?.();
+      const message =
+        "无法安全读写本机数据。请保留浏览器数据，检查存储权限和剩余空间后重试。";
+      if (disposed) setInfo(message);
+      else fail(message);
+    }
+    function recover() {
+      fail("正在重新验证账号，聊天记录已锁定。");
+      if (storageFault) return storageFailure();
+      const current = () =>
+        !storageFault &&
+        !leaving.current &&
+        stamp === epoch() &&
+        !stamp?.startsWith("locked:");
+      cancelRecovery.current = recoverSession(
+        () =>
+          serial(async () => {
+            if (!current() || document.hidden) return false;
+            const { res, data } = await request("check");
+            return res.ok && res.status === 200 && data?.id === uid;
+          }),
+        current,
+        reload,
+        setInfo,
       );
     }
     function show() {
-      if (!document.hidden && !leaving.current)
-        document.documentElement.style.visibility = "";
+      if (!document.hidden && !leaving.current && !disposed) {
+        const returning = document.body.inert;
+        reveal();
+        if (returning) window.dispatchEvent(new Event("nc-account-ready"));
+      }
     }
     async function check() {
       if (disposed || leaving.current || checking) return;
       checking = true;
+      const started = generation;
       try {
         if (!navigator.locks || !window.isSecureContext) throw Error();
         await serial(async () => {
@@ -139,6 +207,8 @@ export function AccountGate({
           if (disposed || leaving.current) return;
           if (epoch() !== start) return changed();
           if (!res.ok) {
+            if (res.status === 429)
+              return fail("验证请求过于频繁，请稍候一分钟再检查。");
             if (opened) return changed();
             if (res.status === 401) {
               setMode("login");
@@ -154,7 +224,7 @@ export function AccountGate({
           const identity = data as Identity;
           if (opened) {
             if (identity.id !== uid || stamp !== start) return changed();
-            show();
+            if (started === generation) show();
             return;
           }
           stamp = start;
@@ -179,21 +249,42 @@ export function AccountGate({
           const next = await import("../components/home");
           if (disposed || leaving.current) return;
           if (epoch() !== stamp) return changed();
+          if (document.hidden || started !== generation) conceal();
           setHome(() => next.Home);
-          show();
+          if (started === generation) show();
         });
-      } catch {
-        fail();
+      } catch (error) {
+        if (disposed || leaving.current) return;
+        if (opened && error instanceof TemporaryFailure) return recover();
+        if (error instanceof TemporaryFailure) {
+          coldOffline = navigator.onLine === false;
+          return fail(
+            coldOffline
+              ? "当前离线。联网后会自动验证账号。"
+              : "暂时无法连接认证服务，请稍后重新检查。",
+          );
+        }
+        if (error instanceof AccessPage)
+          return fail("站点访问验证可能已过期，请重新检查站点权限。");
+        fail(
+          "无法安全打开私人空间。请保留浏览器数据，检查网络和存储权限后重试。",
+        );
       } finally {
         checking = false;
+        // Never uncover a tab with a response from before it was hidden.
+        if (opened && started !== generation && !document.hidden) void check();
       }
     }
     function visibility() {
-      if (!opened) return;
+      if (coldOffline && !document.hidden && navigator.onLine)
+        return reconnect();
+      if (disposed || leaving.current) return;
       if (document.hidden) {
+        generation++;
+        if (!opened) return;
         conceal();
         window.dispatchEvent(new Event("nc-save-draft"));
-      } else void check();
+      } else if (opened) void check();
     }
     function pagehide() {
       if (opened) conceal();
@@ -202,8 +293,16 @@ export function AccountGate({
       if (event.persisted) changed();
     }
     function reconnect() {
-      if (disposed && !leaving.current) reload();
-      else if (opened) void check();
+      if (
+        coldOffline &&
+        !storageFault &&
+        !leaving.current &&
+        !document.hidden
+      ) {
+        coldOffline = false;
+        return reload();
+      }
+      if (opened && !document.hidden) void check();
     }
     function syncDenied() {
       if (opened) void check();
@@ -211,7 +310,7 @@ export function AccountGate({
     window.addEventListener("online", reconnect);
     window.addEventListener("nc-check-account", syncDenied);
     window.addEventListener("storage", storage);
-    window.addEventListener(LOCK_EVENT, fail);
+    window.addEventListener(LOCK_EVENT, storageFailure);
     window.addEventListener("pagehide", pagehide);
     window.addEventListener("pageshow", pageshow);
     document.addEventListener("visibilitychange", visibility);
@@ -221,12 +320,13 @@ export function AccountGate({
     void check();
     return () => {
       disposed = true;
+      cancelRecovery.current?.();
       releaseWriter?.();
       window.removeEventListener("online", reconnect);
       window.removeEventListener("nc-check-account", syncDenied);
       clearInterval(timer);
       window.removeEventListener("storage", storage);
-      window.removeEventListener(LOCK_EVENT, fail);
+      window.removeEventListener(LOCK_EVENT, storageFailure);
       window.removeEventListener("pagehide", pagehide);
       window.removeEventListener("pageshow", pageshow);
       document.removeEventListener("visibilitychange", visibility);
@@ -235,6 +335,7 @@ export function AccountGate({
 
   async function logout() {
     if (leaving.current) return;
+    cancelRecovery.current?.();
     leaving.current = true;
     leave();
     setHome(null);
@@ -244,7 +345,7 @@ export function AccountGate({
       if (!res.ok) throw Error();
       reload();
     } catch {
-      document.documentElement.style.visibility = "";
+      reveal();
       setInfo("本机已锁定，服务端退出尚未确认。请联网后重试退出。");
       setMode("blocked");
       leaving.current = false;
@@ -333,7 +434,14 @@ export function AccountGate({
         {mode === "blocked" ? (
           <>
             <p role="alert">{info}</p>
-            <button onClick={reload}>重新检查</button>
+            <button
+              onClick={() => {
+                cancelRecovery.current?.();
+                reload();
+              }}
+            >
+              重新检查
+            </button>
             <button className={styles.link} onClick={logout}>
               退出登录
             </button>

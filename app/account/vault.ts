@@ -1,7 +1,8 @@
 import { tagFor } from "./chunks";
 import { xchacha20poly1305 } from "@noble/ciphers/chacha";
 import { hexToBytes } from "@noble/ciphers/utils";
-import { createStore, get, set, del, clear } from "idb-keyval";
+import { get, set, del, clear } from "idb-keyval";
+import { privateStore } from "./private-db";
 
 export const LOCK_EVENT = "nc-vault-error";
 export const CHANGE_KEY = "nc:account-change:v1";
@@ -20,19 +21,21 @@ function createVault(identity: Identity) {
     throw Error("Invalid identity");
   const prefix = "nc:v1:" + identity.id + ":";
   const key = hexToBytes(identity.vault);
-  const db = createStore(prefix + "data", "private");
+  const { store: db, close: disconnect } = privateStore(prefix + "data");
   const encoder = new TextEncoder();
   let locked = false;
   function fail(): never {
     if (!locked) {
       close();
-      window.dispatchEvent(new Event(LOCK_EVENT));
+      if (typeof window !== "undefined")
+        window.dispatchEvent(new Event(LOCK_EVENT));
     }
     throw new Error("Private storage unavailable");
   }
   function close() {
     locked = true;
     key.fill(0);
+    disconnect();
   }
   function seal(name: string, text: string) {
     if (locked) throw Error("Locked");

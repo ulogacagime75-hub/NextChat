@@ -70,3 +70,79 @@ test("invalid persisted JSON cannot trigger a write of empty defaults", async ()
   );
   reopened.vault.lock();
 });
+
+test("mobile connection loss reopens once, preserving order and ciphertext", async () => {
+  const { privateStore } = await import("../app/account/private-db");
+  const { store, close } = privateStore("fixture-reconnect");
+  try {
+    await set("snapshot", "old", store);
+    const connection = await store("readonly", (os) => os.transaction.db);
+    connection.close();
+    const spy = jest.spyOn(indexedDB, "open");
+    try {
+      const previous = get("snapshot", store);
+      await Promise.all([
+        set("snapshot", "edit1", store),
+        set("snapshot", "edit2", store),
+      ]);
+      expect(await previous).toBe("old");
+      expect(await get("snapshot", store)).toBe("edit2");
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy).toHaveBeenCalledWith("fixture-reconnect");
+    } finally {
+      spy.mockRestore();
+    }
+  } finally {
+    close();
+  }
+});
+
+test("reconnect never retries a started operation or creates a replacement database", async () => {
+  const { privateStore } = await import("../app/account/private-db");
+  const name = "fixture-eviction";
+  const { store, close } = privateStore(name);
+  const started = jest.fn(() => {
+    throw new DOMException("inside callback", "InvalidStateError");
+  });
+  await expect(store("readwrite", started)).rejects.toThrow("inside callback");
+  expect(started).toHaveBeenCalledTimes(1);
+  const connection = await store("readonly", (os) => os.transaction.db);
+  connection.close();
+  // Only an isolated fake IndexedDB fixture in this Node process.
+  const { promisifyRequest } = await import("idb-keyval");
+  await promisifyRequest(indexedDB.deleteDatabase(name));
+  await expect(set("snapshot", "must not write", store)).rejects.toBeDefined();
+  expect((await indexedDB.databases()).some((db) => db.name === name)).toBe(
+    false,
+  );
+  close();
+});
+
+test("vault closes on corrupt local ciphertext and never rewrites the record", async () => {
+  const user = testUser(6);
+  const a = await open(6);
+  const raw = createStore("nc:v1:" + user.id + ":data", "private");
+  const damaged = new Uint8Array(64).fill(7);
+  await set("store:fixture", damaged, raw);
+  await expect(a.storage.getItem("fixture")).rejects.toThrow(
+    "Private storage unavailable",
+  );
+  await a.storage.setItem(
+    "fixture",
+    JSON.stringify({ state: { _hasHydrated: true } }),
+  );
+  expect(await get("store:fixture", raw)).toEqual(damaged);
+});
+
+test("locking while a connection is reopening prevents a queued write", async () => {
+  const { privateStore } = await import("../app/account/private-db");
+  const { store, close } = privateStore("fixture-close");
+  const connection = await store("readonly", (os) => os.transaction.db);
+  connection.close();
+  const write = jest.fn();
+  const queued = store("readwrite", write);
+  await Promise.resolve();
+  close();
+  await expect(queued).rejects.toThrow("Locked");
+  expect(write).not.toHaveBeenCalled();
+});

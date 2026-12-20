@@ -5,7 +5,7 @@ import { LongMessage } from "../app/components/long-message";
 test("the chat reader bounds each render, keeps every UTF-16 unit and does not run markup", () => {
   const content =
     "x".repeat(4095) + "🌊\r\n" + "<img src=x>段落内容 abc\n".repeat(8000);
-  const view = render(<LongMessage content={content} />);
+  const view = render(<LongMessage content={content} initialRaw />);
   const nav = screen.getByRole("navigation", { name: "长消息翻页" });
   const root = nav.parentElement!;
   root.scrollIntoView = jest.fn();

@@ -1,10 +1,6 @@
 import ReactMarkdown from "react-markdown";
-import "katex/dist/katex.min.css";
-import RemarkMath from "remark-math";
-import RemarkBreaks from "remark-breaks";
-import RehypeKatex from "rehype-katex";
-import RemarkGfm from "remark-gfm";
-import RehypeHighlight from "rehype-highlight";
+import { MarkdownBoundary } from "./markdown-boundary";
+import { markdownPlugins, escapeBrackets } from "./markdown-plugins";
 import { useRef, useState, RefObject, useEffect, useMemo } from "react";
 import { copyToClipboard, useWindowSize } from "../utils";
 import mermaid from "mermaid";
@@ -41,7 +37,6 @@ export function Mermaid(props: { code: string }) {
           console.error("[Mermaid] operation failed");
         });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.code]);
 
   function viewSvgInNewWindow() {
@@ -126,9 +121,13 @@ export function PreCode(props: { children: any }) {
           codeElement.style.whiteSpace = "pre-wrap";
         }
       });
-      setTimeout(renderArtifacts, 1);
+      const timer = setTimeout(renderArtifacts, 1);
+      return () => {
+        clearTimeout(timer);
+        renderArtifacts.cancel();
+      };
     }
-  }, []);
+  }, [renderArtifacts]);
 
   return (
     <>
@@ -228,24 +227,6 @@ function CustomCode(props: { children: any; className?: string }) {
   );
 }
 
-function escapeBrackets(text: string) {
-  const pattern =
-    /(```[\s\S]*?```|`.*?`)|\\\[([\s\S]*?[^\\])\\\]|\\\((.*?)\\\)/g;
-  return text.replace(
-    pattern,
-    (match, codeBlock, squareBracket, roundBracket) => {
-      if (codeBlock) {
-        return codeBlock;
-      } else if (squareBracket) {
-        return `$$${squareBracket}$$`;
-      } else if (roundBracket) {
-        return `$${roundBracket}$`;
-      }
-      return match;
-    },
-  );
-}
-
 function tryWrapHtmlCode(text: string) {
   // try add wrap html code (fixed: html codeblock include 2 newline)
   // ignore embed codeblock
@@ -274,17 +255,7 @@ function MarkdownContentView(props: { content: string }) {
 
   return (
     <ReactMarkdown
-      remarkPlugins={[RemarkMath, RemarkGfm, RemarkBreaks]}
-      rehypePlugins={[
-        RehypeKatex,
-        [
-          RehypeHighlight,
-          {
-            detect: false,
-            ignoreMissing: true,
-          },
-        ],
-      ]}
+      {...markdownPlugins}
       components={{
         pre: PreCode,
         code: CustomCode,
@@ -345,7 +316,13 @@ export function Markdown(
       {props.loading ? (
         <LoadingIcon />
       ) : (
-        <MarkdownContent content={props.content} />
+        <MarkdownBoundary
+          fallback={
+            <div style={{ whiteSpace: "pre-wrap" }}>{props.content}</div>
+          }
+        >
+          <MarkdownContent content={props.content} />
+        </MarkdownBoundary>
       )}
     </div>
   );

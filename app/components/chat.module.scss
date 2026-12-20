@@ -449,13 +449,51 @@
   transition: all ease 0.3s;
 }
 
-.long-message {
+.reader-text {
   white-space: pre-wrap;
+}
+
+.long-message {
+  min-width: 0;
+  max-width: 100%;
+  scroll-margin-block-start: 8px;
+  :global(.markdown-body) {
+    [data-block-offset] + [data-block-offset] {
+      margin-top: 0.7em;
+    }
+    :global(.math-inline) {
+      display: inline-block;
+      vertical-align: middle;
+      padding-block: 0.12em;
+    }
+    :global(.math-inline),
+    :global(.math-display),
+    table {
+      max-width: 100%;
+      overflow-x: auto;
+      overflow-y: hidden;
+    }
+    pre {
+      padding-top: 40px;
+    }
+    pre :global(.copy-code-button) {
+      top: 6px;
+      min-height: 34px;
+      padding: 0 10px;
+      pointer-events: auto;
+      transform: none;
+      opacity: 0.85;
+      &::after {
+        content: "复制完整代码";
+      }
+    }
+  }
   overflow-wrap: anywhere;
   line-height: 1.6;
   nav {
     position: sticky;
     top: 0;
+    z-index: 1;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -466,7 +504,8 @@
     white-space: nowrap;
     user-select: none;
   }
-  button {
+  nav button {
+    min-height: 34px;
     background: var(--second);
     color: var(--black);
     padding: 6px;

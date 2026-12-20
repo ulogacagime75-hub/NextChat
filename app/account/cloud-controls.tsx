@@ -21,6 +21,7 @@ import {
 } from "./cloud";
 import { scheduleCloud, type Progress } from "./scheduler";
 import type { Version } from "./protocol";
+import { VersionPreview } from "./version-preview";
 import styles from "./gate.module.scss";
 
 const consent = "sync-text-opt-in:v1";
@@ -289,20 +290,7 @@ export function CloudControls({ narrow }: { narrow: boolean }) {
             <p role="status">{loading ? "读取中…" : notice}</p>
             {preview && (
               <>
-                <strong>
-                  {preview.topic} · {preview.messages.length} 条
-                </strong>
-                <section>
-                  {preview.messages.map((m) => (
-                    <p key={m.id}>
-                      <b>
-                        {m.role === "user" ? "我" : "助手"} · {m.date}
-                      </b>
-                      <br />
-                      {m.content}
-                    </p>
-                  ))}
-                </section>
+                <VersionPreview chat={preview} />
                 <button onClick={restore}>恢复为新会话</button>
               </>
             )}

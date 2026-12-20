@@ -1,6 +1,6 @@
 import { jest } from "@jest/globals";
 import { activatePrivateUI, discardPrivateUI } from "../app/account/private-ui";
-import { copyToClipboard } from "../app/utils";
+import { autoGrowTextArea, copyToClipboard } from "../app/utils";
 import { act } from "@testing-library/react";
 
 const copy = jest.fn(() => true);
@@ -51,4 +51,19 @@ test("copy fallback releases temporary plaintext even on errors", async () => {
   expect(seen).toBe("fixture-private");
   expect(el).toHaveProperty("value", "");
   expect(document.querySelector("textarea")).toBeNull();
+});
+
+test("draft measurement never retains text or recreates mirrors after a lock", () => {
+  const input = document.createElement("textarea");
+  document.body.appendChild(input);
+  try {
+    input.value = "fixture-private";
+    autoGrowTextArea(input);
+    expect(document.querySelector("#__measure")?.textContent).toBe("");
+    discardPrivateUI();
+    autoGrowTextArea(input);
+    expect(document.querySelector("#__measure")).toBeNull();
+  } finally {
+    input.remove();
+  }
 });

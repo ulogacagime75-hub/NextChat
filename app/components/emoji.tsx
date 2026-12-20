@@ -21,13 +21,8 @@ import BotIconHunyuan from "../icons/llm-icons/hunyuan.svg";
 import BotIconDoubao from "../icons/llm-icons/doubao.svg";
 import BotIconChatglm from "../icons/llm-icons/chatglm.svg";
 
-export function getEmojiUrl(unified: string, style: EmojiStyle) {
-  // Whoever owns this Content Delivery Network (CDN), I am using your CDN to serve emojis
-  // Old CDN broken, so I had to switch to this one
-  // Author: https://github.com/H0llyW00dzZ
-  return `https://fastly.jsdelivr.net/npm/emoji-datasource-apple/img/${style}/64/${unified}.png`;
-}
-
+// Use the device's glyphs. The private app does not permit a CDN to
+// learn avatar selections and must also work without a network connection.
 export function AvatarPicker(props: {
   onEmojiClick: (emojiId: string) => void;
 }) {
@@ -36,7 +31,7 @@ export function AvatarPicker(props: {
       width={"100%"}
       lazyLoadEmojis
       theme={EmojiTheme.AUTO}
-      getEmojiUrl={getEmojiUrl}
+      emojiStyle={EmojiStyle.NATIVE}
       onEmojiClick={(e) => {
         props.onEmojiClick(e.unified);
       }}
@@ -104,7 +99,7 @@ export function EmojiAvatar(props: { avatar: string; size?: number }) {
     <Emoji
       unified={props.avatar}
       size={props.size ?? 18}
-      getEmojiUrl={getEmojiUrl}
+      emojiStyle={EmojiStyle.NATIVE}
     />
   );
 }

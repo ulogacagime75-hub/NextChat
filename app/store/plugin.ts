@@ -1,5 +1,6 @@
 import OpenAPIClientAxios from "openapi-client-axios";
 import { StoreKey } from "../constant";
+import { externalServicesEnabled } from "../account/gateways";
 import { nanoid } from "nanoid";
 import { createPersistStore } from "../utils/store";
 import { getClientConfig } from "../config/client";
@@ -231,8 +232,9 @@ export const usePluginStore = createPersistStore(
     name: StoreKey.Plugin,
     version: 1,
     onRehydrateStorage(state) {
-      // Skip store rehydration on server side
-      if (typeof window === "undefined") {
+      // The bundled catalog contains remote OpenAPI definitions. Preserve
+      // local plugins but never fetch external schemas in the private build.
+      if (typeof window === "undefined" || !externalServicesEnabled()) {
         return;
       }
 

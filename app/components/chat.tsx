@@ -1,3 +1,4 @@
+import { externalServicesEnabled } from "../account/gateways";
 import { accountStorage as safeLocalStorage } from "@/app/account/vault";
 import { messageWindow } from "../utils/message-window";
 import {
@@ -149,6 +150,8 @@ const MCPAction = () => {
   const [mcpEnabled, setMcpEnabled] = useState(false);
 
   useEffect(() => {
+    // No server action on navigation when external tools are disabled.
+    if (!externalServicesEnabled()) return;
     const checkMcpStatus = async () => {
       const enabled = await isMcpEnabled();
       setMcpEnabled(enabled);
@@ -157,7 +160,7 @@ const MCPAction = () => {
         setCount(count);
       }
     };
-    checkMcpStatus();
+    void checkMcpStatus().catch(() => setMcpEnabled(false));
   }, [accessCode]);
 
   if (!mcpEnabled) return null;

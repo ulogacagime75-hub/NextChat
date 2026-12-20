@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { privateTask } from "./account/private-ui";
+import { privateTask, privateUIOpen } from "./account/private-ui";
 import { showToast } from "./components/ui-lib";
 import Locale from "./locales";
 import { RequestMessage } from "./client/api";
@@ -206,26 +206,31 @@ function getOrCreateMeasureDom(id: string, init?: (dom: HTMLElement) => void) {
 }
 
 export function autoGrowTextArea(dom: HTMLTextAreaElement) {
+  if (!dom.isConnected || !privateUIOpen()) return 1;
   const measureDom = getOrCreateMeasureDom("__measure");
   const singleLineDom = getOrCreateMeasureDom("__single_measure", (dom) => {
     dom.innerText = "TEXT_FOR_MEASURE";
   });
 
-  const width = getDomContentWidth(dom);
-  measureDom.style.width = width + "px";
-  measureDom.innerText = dom.value !== "" ? dom.value : "1";
-  measureDom.style.fontSize = dom.style.fontSize;
-  measureDom.style.fontFamily = dom.style.fontFamily;
-  const endWithEmptyLine = dom.value.endsWith("\n");
-  const height = parseFloat(window.getComputedStyle(measureDom).height);
-  const singleLineHeight = parseFloat(
-    window.getComputedStyle(singleLineDom).height,
-  );
+  try {
+    const width = getDomContentWidth(dom);
+    measureDom.style.width = width + "px";
+    measureDom.innerText = dom.value !== "" ? dom.value : "1";
+    measureDom.style.fontSize = dom.style.fontSize;
+    measureDom.style.fontFamily = dom.style.fontFamily;
+    const endWithEmptyLine = dom.value.endsWith("\n");
+    const height = parseFloat(window.getComputedStyle(measureDom).height);
+    const singleLineHeight = parseFloat(
+      window.getComputedStyle(singleLineDom).height,
+    );
 
-  const rows =
-    Math.round(height / singleLineHeight) + (endWithEmptyLine ? 1 : 0);
+    const rows =
+      Math.round(height / singleLineHeight) + (endWithEmptyLine ? 1 : 0);
 
-  return rows;
+    return rows;
+  } finally {
+    measureDom.textContent = "";
+  }
 }
 
 export function getCSSVar(varName: string) {

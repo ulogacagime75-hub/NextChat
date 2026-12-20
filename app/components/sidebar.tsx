@@ -1,3 +1,4 @@
+import { externalServicesEnabled } from "../account/gateways";
 import React, { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 import { CloudControls } from "../account/cloud-controls";
@@ -70,7 +71,9 @@ export function useDragSideBar() {
   const config = useAppConfig();
   const startX = useRef(0);
   const startDragWidth = useRef(config.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH);
-  const lastUpdateTime = useRef(Date.now());
+  const lastUpdateTime = useRef(0);
+  const resize = useRef<AbortController | null>(null);
+  useEffect(() => () => resize.current?.abort(), []);
 
   const toggleSideBar = () => {
     config.update((config) => {
@@ -87,6 +90,11 @@ export function useDragSideBar() {
     startX.current = e.clientX;
     startDragWidth.current = config.sidebarWidth;
     const dragStartTime = Date.now();
+    resize.current?.abort();
+    const controller = new AbortController();
+    resize.current = controller;
+    const { signal } = controller;
+    const cancel = () => controller.abort();
 
     const handleDragMove = (e: MouseEvent) => {
       if (Date.now() < lastUpdateTime.current + 20) {
@@ -106,8 +114,7 @@ export function useDragSideBar() {
 
     const handleDragEnd = () => {
       // In useRef the data is non-responsive, so `config.sidebarWidth` can't get the dynamic sidebarWidth
-      window.removeEventListener("pointermove", handleDragMove);
-      window.removeEventListener("pointerup", handleDragEnd);
+      cancel();
 
       // if user click the drag icon, should toggle the sidebar
       const shouldFireClick = Date.now() - dragStartTime < 300;
@@ -116,8 +123,11 @@ export function useDragSideBar() {
       }
     };
 
-    window.addEventListener("pointermove", handleDragMove);
-    window.addEventListener("pointerup", handleDragEnd);
+    window.addEventListener("pointermove", handleDragMove, { signal });
+    window.addEventListener("pointerup", handleDragEnd, { signal });
+    window.addEventListener("pointercancel", cancel, { signal });
+    window.addEventListener("blur", cancel, { signal });
+    window.addEventListener("nc-save-draft", cancel, { signal });
   };
 
   const isMobileScreen = useMobileScreen();
@@ -237,11 +247,13 @@ export function SideBar(props: { className?: string }) {
 
   useEffect(() => {
     // 检查 MCP 是否启用
+    // No server action on navigation when external tools are disabled.
+    if (!externalServicesEnabled()) return;
     const checkMcpStatus = async () => {
       const enabled = await isMcpEnabled();
       setMcpEnabled(enabled);
     };
-    checkMcpStatus();
+    void checkMcpStatus().catch(() => setMcpEnabled(false));
   }, []);
 
   return (

@@ -1,3 +1,4 @@
+import { externalServicesEnabled } from "../account/gateways";
 import {
   accountStorage as safeLocalStorage,
   viewStorage,
@@ -571,7 +572,7 @@ export const useChatStore = createPersistStore(
           (session.mask.modelConfig.model.startsWith("gpt-") ||
             session.mask.modelConfig.model.startsWith("chatgpt-"));
 
-        const mcpEnabled = await isMcpEnabled();
+        const mcpEnabled = externalServicesEnabled() && (await isMcpEnabled());
         const mcpSystemPrompt = mcpEnabled
           ? await getMcpSystemPrompt(useAccessStore.getState().accessCode)
           : "";
@@ -828,9 +829,9 @@ export const useChatStore = createPersistStore(
       },
 
       /** check if the message contains MCP JSON and execute the MCP action */
-      checkMcpJson(message: ChatMessage) {
-        const mcpEnabled = isMcpEnabled();
-        if (!mcpEnabled) return;
+      async checkMcpJson(message: ChatMessage) {
+        if (!externalServicesEnabled()) return;
+        if (!(await isMcpEnabled().catch(() => false))) return;
         const content = getMessageTextContent(message);
         if (isMcpJson(content)) {
           try {

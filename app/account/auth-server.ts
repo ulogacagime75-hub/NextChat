@@ -17,7 +17,15 @@ export function reply(status: number, body: object = {}) {
   });
 }
 export class Denied extends Error {}
+// Only an unauthenticated access token can trigger a single credential
+// renewal. A valid user who lost membership must be locked immediately.
+export class AccessRejected extends Denied {}
 export class TooMany extends Error {}
+export function revoked(status = 401) {
+  const response = reply(status);
+  response.headers.set("X-NextChat-Revoked", "1");
+  return response;
+}
 export function limited() {
   const response = reply(429);
   response.headers.set("Retry-After", "60");
@@ -44,6 +52,21 @@ export async function call<T>(
   });
   if (!res.ok) {
     if (res.status === 429) throw new TooMany();
+    if (res.status === 401 && path === "/auth/v1/user" && method === "GET") {
+      // Known revocation wins over a possible access-token expiry. Never
+      // return provider diagnostics or include them in the thrown error.
+      const body = await res.json().catch(() => null);
+      if (
+        [
+          "session_not_found",
+          "session_expired",
+          "user_not_found",
+          "user_banned",
+        ].includes(body?.error_code ?? body?.code)
+      )
+        throw new Denied();
+      throw new AccessRejected();
+    }
     if ([400, 401, 403, 422].includes(res.status)) throw new Denied();
     throw new Error("Auth unavailable");
   }
@@ -59,6 +82,9 @@ export async function call<T>(
 export async function member(cfg: Config, access: string) {
   const user = await call<User>(cfg, "/auth/v1/user", "GET", access);
   if (
+    !user ||
+    typeof user.id !== "string" ||
+    typeof user.email !== "string" ||
     !user.email_confirmed_at ||
     !user.email ||
     user.is_anonymous !== false ||
@@ -71,7 +97,8 @@ export async function member(cfg: Config, access: string) {
     "GET",
     access,
   );
-  if (rows.length !== 1 || rows[0].user_id !== user.id) throw new Denied();
+  if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.user_id !== user.id)
+    throw new Denied();
   return user;
 }
 export function validRequest(req: Request) {

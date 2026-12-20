@@ -82,11 +82,15 @@ test("reject revoked token, non-member, or cookie owner switch before reading da
   remote.mockResolvedValueOnce(new Response("", { status: 401 }));
   auth([]);
   auth();
-  expect((await POST(request())).status).toBe(401);
-  expect((await POST(request())).status).toBe(401);
-  expect((await POST(request({ ...head, owner: "different" }))).status).toBe(
-    403,
-  );
+  const unauthenticated = await POST(request());
+  expect(unauthenticated.status).toBe(401);
+  expect(unauthenticated.headers.has("X-NextChat-Revoked")).toBe(false);
+  const revoked = await POST(request());
+  expect(revoked.status).toBe(401);
+  expect(revoked.headers.get("X-NextChat-Revoked")).toBe("1");
+  const changed = await POST(request({ ...head, owner: "different" }));
+  expect(changed.status).toBe(403);
+  expect(changed.headers.get("X-NextChat-Revoked")).toBe("1");
   expect(remote).toHaveBeenCalledTimes(5);
 });
 test("send user token, filter responses and preserve CAS errors without disclosing details", async () => {

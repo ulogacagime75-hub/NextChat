@@ -96,7 +96,12 @@ test("heartbeat rechecks Supabase identity and membership, returns no key, fails
     upstream.mockResolvedValueOnce(Response.json(v));
   const headers = { cookie: "nc-access=test" };
   const checked = await send("check", {}, headers);
-  expect(await checked.json()).toEqual({ id: uid });
+  expect(await checked.json()).toEqual({
+    id: uid,
+    sessionTag: expect.stringMatching(/^[a-f0-9]{64}$/),
+    keyTag: expect.stringMatching(/^[a-f0-9]{64}$/),
+    accessExpiresAt: expect.any(Number),
+  });
   expect((await send("session", {}, headers)).status).toBe(401);
   expect(upstream).toHaveBeenCalledTimes(4);
 });

@@ -122,7 +122,11 @@ describe("private accounts", () => {
       [{ user_id: b }],
     );
     const refreshed = await post("session", {}, "nc-refresh=old");
-    expect(refreshed.cookies.get("nc-refresh")?.value).toBe("test-refresh");
+    expect(refreshed.cookies.get("nc-refresh")).toMatchObject({
+      value: expect.stringMatching(/^nc1~/),
+      maxAge: 30 * 24 * 60 * 60,
+    });
+    expect(refreshed.headers.get("set-cookie")).not.toContain("test-refresh");
     const first = await refreshed.json();
     const restored = await (await post("session", {}, "nc-access=a")).json();
     const other = await (await post("session", {}, "nc-access=b")).json();

@@ -7,10 +7,13 @@ import {
   member,
   TooMany,
   Denied,
+  AccessRejected,
+  revoked,
   validRequest,
 } from "../../../account/auth-server";
 import { allowSync, readAccountBody } from "../../../account/limits";
 import { settings } from "../../../account/server";
+import { credential, verifiedBinding } from "../../../account/session-server";
 import { syncEnabled } from "../../../account/site";
 import { operation, maxPayload } from "../../../account/protocol";
 export const runtime = "nodejs";
@@ -19,10 +22,18 @@ export const runtime = "nodejs";
 // owner, filter or destination from a query string. Do not refresh here.
 export async function POST(req: NextRequest) {
   if (!syncEnabled() || !validRequest(req)) return reply(403);
-  const access = req.cookies.get("nc-access")?.value;
-  if (!access) return reply(401);
+  const raw = req.cookies.get("nc-access")?.value;
+  if (!raw) return reply(401);
   const cfg = settings();
   if (!cfg) return reply(503);
+  let ticket;
+  try {
+    ticket = credential(cfg, req.headers.get("origin")!, "nc-access", raw);
+  } catch {
+    return revoked();
+  }
+  if (!ticket) return reply(401);
+  const access = ticket.token;
   if (!allowSync(cfg, "sync", access)) return limited();
   const body = await readAccountBody(req, maxPayload + 2048);
   if (!body) return reply(400);
@@ -32,7 +43,8 @@ export async function POST(req: NextRequest) {
   try {
     const user = await member(cfg, access);
     // A delayed request from a previous document must fail after account switch.
-    if (user.id !== owner) return reply(403);
+    if (user.id !== owner) return revoked(403);
+    if (ticket.binding) verifiedBinding(cfg, user.id, access, ticket.binding);
     const base = "/rest/v1/nc_versions";
     const filter = "?user_id=eq." + user.id;
     const db = async (path: string, data?: object) => {
@@ -135,8 +147,8 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     if (e instanceof SyncError)
       return e.status === 429 ? limited() : reply(e.status);
-    return e instanceof TooMany
-      ? limited()
-      : reply(e instanceof Denied ? 401 : 503);
+    if (e instanceof AccessRejected) return reply(401);
+    if (e instanceof Denied) return revoked();
+    return e instanceof TooMany ? limited() : reply(503);
   }
 }

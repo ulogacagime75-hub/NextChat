@@ -77,6 +77,29 @@ test("429 respects cooldown even on reconnect, authorization triggers recheck", 
   expect(run).toHaveBeenCalledTimes(3);
   r.stop();
 });
+test("HTTP 500 keeps changes pending and retries after 3s then 6s without signing out", async () => {
+  const { r, run, report, check } = fixture();
+  run
+    .mockRejectedValueOnce(new SyncError(500))
+    .mockRejectedValueOnce(new SyncError(500));
+  await r.start();
+  for (const [calls, delay] of [
+    [1, 3000],
+    [2, 6000],
+  ]) {
+    expect(report.mock.lastCall?.[0]).toMatchObject({
+      pending: true,
+      busy: false,
+    });
+    await jest.advanceTimersByTimeAsync(delay - 1);
+    expect(run).toHaveBeenCalledTimes(calls);
+    await jest.advanceTimersByTimeAsync(1);
+  }
+  expect(run).toHaveBeenCalledTimes(3);
+  expect(report.mock.lastCall?.[0].pending).toBe(false);
+  expect(check).not.toHaveBeenCalled();
+  r.stop();
+});
 test("aborted worker never reports a successful backup after locking", async () => {
   const { r, report } = fixture();
   const p = r.start("manual");

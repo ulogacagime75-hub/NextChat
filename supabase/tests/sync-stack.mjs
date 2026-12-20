@@ -142,6 +142,7 @@ try {
       exp: Math.floor(Date.now() / 1000) + 3600,
     }),
   ]);
+  let replaceCommitResponse = false;
   global.fetch = async (url, init) => {
     if (url === "/api/account/sync") {
       assert.equal(init.credentials, "same-origin");
@@ -152,9 +153,21 @@ try {
       const req = request(url, init.body);
       if (proxyModule.proxy(req).status !== 200)
         return new Response(null, { status: 403 });
-      return sync.POST(req);
+      const result = await sync.POST(req);
+      if (replaceCommitResponse && JSON.parse(init.body).op === "write") {
+        assert.equal(result.status, 200);
+        replaceCommitResponse = false;
+        return new Response(null, { status: 500 });
+      }
+      return result;
     }
-    return Response.json(await rpc(url, init));
+    try {
+      return Response.json(await rpc(url, init));
+    } catch (e) {
+      // Map the database's revision conflict as PostgREST does.
+      if (e.code === "23505") return new Response(null, { status: 409 });
+      throw e;
+    }
   };
   const r = await account.POST(
     request("/api/account", JSON.stringify({ action: "session" })),
@@ -310,16 +323,51 @@ try {
   assert.equal(Buffer.byteLength(JSON.stringify(projected)), 8 * 1024 * 1024);
   big.hidden = () => ["same"];
   big.apply([projected]);
-  let batches = 0;
-  await cloud.synchronize(
-    box,
-    async (op) => {
-      if (op.op === "stage") batches++;
-      return send(op);
-    },
-    big,
+  // Drop two responses after the DB commits. Recreate client state on retry.
+  const staged = new Set();
+  let writes = 0,
+    batches = 0;
+  const interrupted = async (op) => {
+    if (op.op === "write") writes++;
+    const response = await send(op);
+    if (op.op === "stage") {
+      batches++;
+      for (const p of op.pieces) {
+        assert.equal(staged.has(p.tag), false);
+        staged.add(p.tag);
+      }
+      if (staged.size === 4) throw Error("lost first batch response");
+    }
+    return response;
+  };
+  await assert.rejects(
+    cloud.synchronize(box, interrupted, big),
+    /lost first batch/,
   );
+  assert.equal(staged.size, 4);
+  assert.equal(
+    (await query("select from nc_versions where id='max'")).length,
+    0,
+  );
+  assert.equal((await query("select from nc_chunks where id='max'")).length, 4);
+  const restarted = device();
+  restarted.hidden = big.hidden;
+  restarted.apply(structuredClone(big.sessions()));
+  replaceCommitResponse = true;
+  await assert.rejects(
+    cloud.synchronize(box, interrupted, restarted),
+    (e) => e.status === 500,
+  );
+  assert.equal(replaceCommitResponse, false);
+  await cloud.synchronize(box, interrupted, restarted);
   assert.equal(batches, 8);
+  assert.equal(staged.size, 32);
+  assert.equal(writes, 1);
+  assert.equal(restarted.sessions()[0].cloud.rev, 1);
+  assert.equal(
+    (await query("select from nc_versions where id='max'")).length,
+    1,
+  );
   assert.equal(
     (await query("select tag from nc_chunks where id='max'")).length,
     32,
@@ -328,7 +376,45 @@ try {
   assert.equal(sha(rebuilt.messages[0].content), sha(unique));
   assert.equal(rebuilt.messages[0].content.length, unique.length);
   console.log(
-    "PASS 8 MiB full database round trip, 32 different chunks in eight batches, intact SHA-256",
+    "PASS 8 MiB round trip, 4 + 28 distinct chunks after restart, one publish after lost response, intact SHA-256",
+  );
+  // The other client commits after x has staged but before x can publish.
+  // Use a fresh limiter window for the synthetic race.
+  try {
+    Date.now = () => now() + 122000;
+    // Only advance the limiter. Keep proof expiry aligned with PostgreSQL.
+    await send({ op: "heads", after: "" });
+  } finally {
+    Date.now = now;
+  }
+  x.hidden = y.hidden = () => ["max"];
+  x.sessions()[0].messages[0].content = "local fork";
+  x.sessions()[0].draft = "PRIVATE DRAFT";
+  y.sessions()[0].messages[0].content = "peer edit";
+  const race = async (op) => {
+    if (op.op === "write") await cloud.synchronize(box, send, y);
+    return send(op);
+  };
+  await assert.rejects(
+    cloud.synchronize(box, race, x),
+    (e) => e.status === 409,
+  );
+  assert.equal((await cloud.synchronize(box, send, x)).conflicts, 1);
+  await cloud.synchronize(box, send, x);
+  await cloud.synchronize(box, send, y);
+  for (const client of [x, y]) {
+    assert.equal(client.sessions().length, 2);
+    const fork = client.sessions().find((s) => cloud.keyFor(s) !== "same");
+    const peer = client.sessions().find((s) => cloud.keyFor(s) === "same");
+    assert.equal(fork.messages[0].content, "local fork");
+    assert.equal(fork.draft, client === x ? "PRIVATE DRAFT" : undefined);
+    assert.equal(peer.messages[0].content, "peer edit");
+    assert.equal(peer.draft, undefined);
+    assert.equal(peer.cloud.rev, 4);
+    assert.equal(fork.cloud.rev, 1);
+  }
+  console.log(
+    "PASS stale commit rejected, encrypted fork converges on both clients, draft stays local",
   );
   await db.exec(
     "reset role; delete from auth.sessions; set role authenticated",

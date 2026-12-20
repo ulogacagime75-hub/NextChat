@@ -229,7 +229,21 @@ try {
   assert.deepEqual(await versions(), prior);
   const peer = await db.connectPeer(),
     admin = await db.connectPeer();
-  await login(a, sa, {}, peer);
+  // A second device has its own active Auth session for the same member.
+  const sa2 = "00000000-0000-4000-8000-000000000007";
+  await admin.query("insert into auth.sessions values ($1,$2,null)", [sa2, a]);
+  await login(a, sa2, {}, peer);
+  const fromPeer = (rev) => publish(rev, "auto", a, sa2);
+  const peerDenied = (args) =>
+    assert.rejects(call(args, peer), (e) => e.code === "42501");
+  await peerDenied(stage(a, sa, "foreignSession"));
+  await peerDenied(publish(13));
+  await denied(storeSql, fromPeer(13));
+  assert.equal(
+    await count("select from nc_chunks where id='foreignSession'"),
+    0,
+  );
+  assert.deepEqual(await versions(), prior);
   async function blocked() {
     for (let i = 0; i < 100; i++) {
       const r = await admin.query(
@@ -244,7 +258,7 @@ try {
   await sql("begin");
   await call(publish(13));
   const race = assert.rejects(
-    call(publish(13), peer),
+    call(fromPeer(13), peer),
     (e) => e.code === "23505",
   );
   await blocked();
@@ -253,27 +267,34 @@ try {
   assert.deepEqual(await heads(), [{ id: "same", rev: 13 }]);
   await sql("begin");
   await call(publish(14));
-  const retry = call(publish(14), peer);
+  const signed14 = fromPeer(14);
+  const retry = call(signed14, peer);
   await blocked();
   await sql("rollback");
   await retry;
+  await assert.rejects(call(signed14, peer), (e) => e.code === "23505");
   assert.deepEqual(await heads(), [{ id: "same", rev: 14 }]);
   await sql("begin");
   await sql(
     "select pg_advisory_xact_lock(hashtextextended(auth.uid()::text,0))",
   );
-  const revoked = assert.rejects(
-    call(publish(15), peer),
-    (e) => e.code === "42501",
-  );
+  const signed15 = fromPeer(15);
+  const revoked = peerDenied(signed15);
   await blocked();
-  await admin.query("delete from auth.sessions where id=$1", [sa]);
+  await admin.query("delete from auth.sessions where id=$1", [sa2]);
   await sql("commit");
   await revoked;
-  assert.deepEqual(await heads(), []);
-  assert.equal(await count("select * from nc_chunks"), 0);
-  await admin.query("insert into auth.sessions values ($1,$2,null)", [sa, a]);
+  await peerDenied(signed15);
+  for (const table of ["nc_chunks", "nc_versions", "nc_heads('')"])
+    assert.equal((await peer.query("select * from " + table)).rowCount, 0);
   assert.deepEqual(await heads(), [{ id: "same", rev: 14 }]);
+  await sql("begin");
+  await call(publish(15));
+  await sql("rollback");
+  await login(a, sa, {}, peer);
+  console.log(
+    "PASS distinct same-user sessions, proof binding, replay denial and independent revocation",
+  );
   for (const [u, s, extra] of [
     [c, sc],
     [a, sb],

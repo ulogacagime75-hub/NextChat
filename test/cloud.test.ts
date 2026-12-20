@@ -4,6 +4,7 @@ import { jest } from "@jest/globals";
 import {
   synchronize,
   SyncError,
+  SyncPaused,
   readVersion,
   restored,
   history,
@@ -424,3 +425,41 @@ test("exact 8 MiB canonical UTF-8 roundtrip, duplicate reuse and one-byte overfl
     text.length + 1,
   );
 }, 30000);
+
+test("a successful heads response after a local pause never impersonates a 401", async () => {
+  const deviceA = await device();
+  deviceA.state.apply([chat()]);
+  let active = true;
+  deviceA.state.active = () => active;
+  const jobs: string[] = [];
+  await expect(
+    deviceA.pull(async (op) => {
+      jobs.push(op.op);
+      active = false;
+      return [];
+    }),
+  ).rejects.toBeInstanceOf(SyncPaused);
+  expect(jobs).toEqual(["heads"]);
+  expect(deviceA.first().cloud).toBeUndefined();
+});
+
+test("a pause during a committed write reconciles without a duplicate version", async () => {
+  const x = await device();
+  const { send, rows } = server();
+  x.state.apply([chat()]);
+  let active = true;
+  x.state.active = () => active;
+  await expect(
+    x.pull(async (op) => {
+      const results = await send(op);
+      if (op.op === "write") active = false;
+      return results;
+    }),
+  ).rejects.toBeInstanceOf(SyncPaused);
+  expect(x.first().cloud).toBeUndefined();
+  expect(rows).toHaveLength(1);
+  active = true;
+  await x.pull(send);
+  expect(x.first().cloud?.rev).toBe(1);
+  expect(rows).toHaveLength(1);
+});

@@ -15,6 +15,8 @@ import {
   readVersion,
   restored,
   synchronize,
+  SyncPaused,
+  SyncThrottled,
   transport,
   type TextChat,
   type Transport,
@@ -43,24 +45,44 @@ export function CloudProvider({ children }: { children: ReactNode }) {
   );
   const [progress, setProgress] = useState<Progress>(initial);
   const running = useRef<{
-    send: Transport;
+    connect: () => Transport;
     runner: ReturnType<typeof scheduleCloud>;
     cancel: () => void;
   } | null>(null);
   useEffect(() => {
     if (!ready || !box || !enabled) return;
-    const abort = new AbortController();
-    const send = transport(box, abort.signal);
+    let abort = new AbortController();
     let applying = false;
+    const authorized = () =>
+      box.active() &&
+      navigator.onLine !== false &&
+      !document.hidden &&
+      !document.body.inert &&
+      document.documentElement.dataset.ncPaused !== "1";
+    // Capture a separate cancellation scope for each foreground interval.
+    // Neither a delayed fetch nor a completed hash may use a newer interval.
+    const connect = () => {
+      const { signal } = abort;
+      const active = () => !signal.aborted && authorized();
+      const request = transport(box, signal, () =>
+        window.dispatchEvent(new Event("nc-account-revoked")),
+      );
+      const send: Transport = (op) => {
+        if (!active()) throw new SyncPaused();
+        return request(op);
+      };
+      return { active, send };
+    };
     const runner = scheduleCloud(
-      (id) =>
-        synchronize(
+      (id) => {
+        const { active, send } = connect();
+        return synchronize(
           box,
           send,
           {
             sessions: () => useChatStore.getState().sessions,
             hidden: () => useChatStore.getState().hiddenCloudIds,
-            active: () => !abort.signal.aborted && !document.body.inert,
+            active,
             fresh: createEmptySession,
             apply(sessions) {
               applying = true;
@@ -72,36 +94,58 @@ export function CloudProvider({ children }: { children: ReactNode }) {
             },
           },
           id,
-        ),
+        );
+      },
       setProgress,
-      () =>
-        navigator.onLine !== false && !document.hidden && !document.body.inert,
+      () => !abort.signal.aborted && authorized(),
       () => window.dispatchEvent(new Event("nc-check-account")),
     );
-    const unsubscribe = useChatStore.subscribe(() => {
-      if (!applying) runner.edit();
+    const unsubscribe = useChatStore.subscribe((state, previous) => {
+      // Sessions can be mutated in place. Skip only known view-only updates.
+      if (applying) return;
+      if (
+        previous &&
+        "viewEpoch" in state &&
+        "viewEpoch" in previous &&
+        state.viewEpoch !== previous.viewEpoch
+      )
+        return;
+      runner.edit();
     });
-    const wake = () => {
-      if (!document.hidden && !document.body.inert) runner.wake();
+    const pause = () => {
+      abort.abort();
+      runner.pause();
     };
-    window.addEventListener("online", wake);
+    const wake = () => {
+      // Online and visibility changes alone cannot authorize cloud requests.
+      if (!abort.signal.aborted || !authorized()) return;
+      abort = new AbortController();
+      runner.wake();
+    };
+    const visibility = () => {
+      if (document.hidden) pause();
+    };
+    window.addEventListener("nc-account-paused", pause);
     window.addEventListener("nc-account-ready", wake);
-    window.addEventListener("offline", wake);
-    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("pagehide", pause);
+    window.addEventListener("offline", pause);
+    document.addEventListener("visibilitychange", visibility);
     const cancel = () => {
       runner.stop();
       abort.abort();
     };
-    running.current = { runner, send, cancel };
-    runner.wake();
+    running.current = { runner, connect: () => connect().send, cancel };
+    if (authorized()) runner.wake();
+    else pause();
     return () => {
       cancel();
       running.current = null;
       unsubscribe();
-      window.removeEventListener("online", wake);
+      window.removeEventListener("nc-account-paused", pause);
       window.removeEventListener("nc-account-ready", wake);
-      window.removeEventListener("offline", wake);
-      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("pagehide", pause);
+      window.removeEventListener("offline", pause);
+      document.removeEventListener("visibilitychange", visibility);
     };
   }, [box, ready, enabled]);
   if (!box || !ready) return <>{children}</>;
@@ -123,10 +167,12 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       void running.current?.runner.start(id);
     },
     async getHistory(id) {
-      return history(current().send, id);
+      const { runner, connect } = current();
+      return runner.read(() => history(connect(), id));
     },
     async preview(v) {
-      return readVersion(box, current().send, v.id, v.rev);
+      const { runner, connect } = current();
+      return runner.read(() => readVersion(box, connect(), v.id, v.rev));
     },
   };
   return <Context.Provider value={actions}>{children}</Context.Provider>;
@@ -160,9 +206,15 @@ export function CloudControls({ narrow }: { narrow: boolean }) {
     try {
       const result = await fn();
       if (request.current === seq && cloudVault()) update(result);
-    } catch {
+    } catch (e) {
       if (request.current === seq)
-        setNotice("读取或解密失败，未更改本机记录。");
+        setNotice(
+          e instanceof SyncPaused
+            ? "同步已暂停，请恢复后重试。"
+            : e instanceof SyncThrottled
+            ? "请求暂缓，请稍后重试。"
+            : "读取或解密失败，未更改本机记录。",
+        );
     } finally {
       if (request.current === seq) setLoading(false);
     }
@@ -181,7 +233,10 @@ export function CloudControls({ narrow }: { narrow: boolean }) {
     if (
       !preview ||
       !cloudVault() ||
-      !window.confirm("恢复为新会话？原记录保留，副本将参与自动同步。")
+      !window.confirm("恢复为新会话？原记录保留，副本将参与自动同步。") ||
+      !cloudVault() ||
+      document.hidden ||
+      document.body.inert
     )
       return;
     try {
@@ -204,7 +259,12 @@ export function CloudControls({ narrow }: { narrow: boolean }) {
         className={styles.syncButton}
         title={title}
         aria-label={"云同步 · " + title}
-        onClick={() => dialog.current?.showModal()}
+        onClick={() => {
+          const el = dialog.current;
+          if (!el || !cloudVault() || el.open) return;
+          if (typeof el.showModal === "function") el.showModal();
+          else el.setAttribute("open", "");
+        }}
       >
         {narrow
           ? enabled
@@ -222,7 +282,17 @@ export function CloudControls({ narrow }: { narrow: boolean }) {
       >
         <header>
           <strong>云同步与备份</strong>
-          <button type="button" onClick={() => dialog.current?.close()}>
+          <button
+            type="button"
+            onClick={() => {
+              const el = dialog.current;
+              if (typeof el?.close === "function") el.close();
+              else {
+                el?.removeAttribute("open");
+                clear();
+              }
+            }}
+          >
             关闭
           </button>
         </header>
@@ -246,7 +316,7 @@ export function CloudControls({ narrow }: { narrow: boolean }) {
         {enabled && (
           <>
             <button
-              disabled={progress.busy}
+              disabled={progress.busy || progress.paused}
               onClick={() => {
                 clear();
                 cloud.start();
@@ -256,7 +326,9 @@ export function CloudControls({ narrow }: { narrow: boolean }) {
             </button>
             <h3>{selected.topic}</h3>
             <button
-              disabled={progress.busy || !selected.messages.length}
+              disabled={
+                progress.busy || progress.paused || !selected.messages.length
+              }
               onClick={() => {
                 clear();
                 cloud.start(selected.id);
@@ -265,7 +337,7 @@ export function CloudControls({ narrow }: { narrow: boolean }) {
               备份此会话
             </button>
             <button
-              disabled={loading || progress.busy}
+              disabled={loading || progress.busy || progress.paused}
               onClick={() => list(keyFor(selected))}
             >
               查看历史版本
@@ -274,7 +346,11 @@ export function CloudControls({ narrow }: { narrow: boolean }) {
               <details>
                 <summary>本机已隐藏的会话</summary>
                 {hidden.map((id, i) => (
-                  <button disabled={loading} key={id} onClick={() => list(id)}>
+                  <button
+                    disabled={loading || progress.paused}
+                    key={id}
+                    onClick={() => list(id)}
+                  >
                     查看隐藏会话 {i + 1}
                   </button>
                 ))}
@@ -283,7 +359,7 @@ export function CloudControls({ narrow }: { narrow: boolean }) {
             {versions.map((v) => (
               <button
                 key={v.id + ":" + v.rev}
-                disabled={loading}
+                disabled={loading || progress.paused}
                 onClick={() => void load(() => cloud.preview(v), setPreview)}
               >
                 {v.kind === "auto" ? "自动" : "手动"} · 第 {v.rev} 版 ·{" "}

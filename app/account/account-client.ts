@@ -1,0 +1,134 @@
+import { TemporaryFailure, retryAfter } from "./resume";
+import { CHANGE_KEY } from "./vault";
+
+export const epoch = () => localStorage.getItem(CHANGE_KEY);
+export function publish(kind: "active" | "locked", pendingLogout?: string) {
+  const stamp =
+    kind +
+    ":" +
+    crypto.getRandomValues(new Uint32Array(4)).join("-") +
+    (pendingLogout ? ":" + pendingLogout : "");
+  try {
+    localStorage.setItem(CHANGE_KEY, stamp);
+    return stamp;
+  } catch (error) {
+    // A pending logout marker is longer than an ordinary active epoch.
+    // Prefer a compact durable lock over a queued retry when storage fills.
+    if (
+      kind !== "locked" ||
+      !(error instanceof DOMException) ||
+      error.name !== "QuotaExceededError"
+    )
+      throw error;
+    localStorage.setItem(CHANGE_KEY, "locked:");
+    return "locked:";
+  }
+}
+export function validTag(tag: unknown): tag is string {
+  return typeof tag === "string" && /^[0-9a-f]{64}$/.test(tag);
+}
+export class AccessPage extends Error {}
+
+function connectionFailure(error: unknown): never {
+  if (
+    error instanceof TypeError ||
+    ((error instanceof Error || error instanceof DOMException) &&
+      (error.name === "TimeoutError" || error.name === "AbortError"))
+  )
+    throw new TemporaryFailure();
+  throw error;
+}
+
+export async function request(
+  action: string,
+  fields: Record<string, string> = {},
+) {
+  const validation = action === "session" || action === "check";
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25000);
+  try {
+    const res = await fetch("/api/account", {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "manual",
+      headers: {
+        "Content-Type": "application/json",
+        "X-NextChat-Account": "1",
+      },
+      body: JSON.stringify({ action, ...fields }),
+      signal: controller.signal,
+    }).catch(validation ? connectionFailure : undefined);
+    if (
+      res.type === "opaqueredirect" ||
+      (res.status >= 300 && res.status < 400)
+    )
+      throw new AccessPage();
+    if (res.status === 429) {
+      if (validation)
+        throw new TemporaryFailure(retryAfter(res.headers?.get("retry-after")));
+      return { res, data: {} };
+    }
+    if (validation && [500, 502, 503, 504].includes(res.status)) {
+      // Never continue an unlocked session if the site explicitly disabled
+      // authentication. Network errors and temporary gateway failures differ.
+      if (
+        res.status === 503 &&
+        res.headers
+          ?.get("content-type")
+          ?.toLowerCase()
+          .startsWith("application/json")
+      ) {
+        const data = await res.json().catch(() => null);
+        if (data?.unconfigured) return { res, data };
+      }
+      throw new TemporaryFailure();
+    }
+    if (
+      (res.status === 401 || res.status === 403) &&
+      !res.headers
+        ?.get("content-type")
+        ?.toLowerCase()
+        .startsWith("application/json")
+    )
+      throw new AccessPage();
+    // Never retry submitted credentials or interpret a malformed body as
+    // a grant. A connection drop during a successful body read is transient.
+    const data = await res
+      .json()
+      .catch(validation && res.ok ? connectionFailure : undefined);
+    return { res, data };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Serialize cookie mutations across tabs. A frozen tab must not leave other
+// documents waiting indefinitely; a timed-out queued callback never runs fn.
+export async function serial<T>(fn: () => Promise<T>): Promise<T> {
+  if (!navigator.locks || !window.isSecureContext)
+    throw Error("Secure context required");
+  return new Promise<T>((resolve, reject) => {
+    let expired = false;
+    const timer = setTimeout(() => {
+      expired = true;
+      reject(new TemporaryFailure());
+    }, 15000);
+    void navigator.locks
+      .request("nc-account", async () => {
+        clearTimeout(timer);
+        if (expired) return;
+        resolve(await fn());
+      })
+      .catch((error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+  });
+}
+
+export function reload() {
+  // A fresh account starts at its own encrypted selection without an old hash.
+  window.history.replaceState(null, "", "/");
+  window.location.reload();
+}

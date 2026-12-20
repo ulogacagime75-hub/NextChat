@@ -94,13 +94,14 @@ const rpc = async (url, init) => {
     [id],
   );
 };
+let cookie = token;
 const request = (path, body) =>
   new NextRequest(origin + path, {
     method: "POST",
     headers: {
       origin,
       host: new URL(origin).host,
-      cookie: "nc-access=" + token,
+      cookie: "nc-access=" + cookie,
       "x-nextchat-account": "1",
       "content-type": "application/json",
     },
@@ -173,10 +174,17 @@ try {
     request("/api/account", JSON.stringify({ action: "session" })),
   );
   assert.equal(r.status, 200);
+  cookie = r.cookies.get("nc-access")?.value;
+  assert.match(cookie, /^nc1~/);
+  assert.ok(!cookie.includes(token));
   vault.unlock(await r.json());
   const box = vault.cloudVault();
   assert.equal(box.owner, uid);
-  const send = cloud.transport(box, new AbortController().signal);
+  let revocations = 0;
+  const send = cloud.transport(box, new AbortController().signal, () => {
+    revocations++;
+    vault.lock();
+  });
   const device = () => {
     let state = [];
     return {
@@ -416,13 +424,17 @@ try {
   console.log(
     "PASS stale commit rejected, encrypted fork converges on both clients, draft stays local",
   );
+  assert.equal(revocations, 0);
   await db.exec(
     "reset role; delete from auth.sessions; set role authenticated",
   );
   await assert.rejects(
     send({ op: "heads", after: "" }),
-    (e) => e.status === 401,
+    (e) => e instanceof cloud.SyncPaused,
   );
+  assert.equal(revocations, 1);
+  assert.equal(box.active(), false);
+  assert.equal(vault.cloudVault(), undefined);
   process.env.PHONE_CHECK_ONLY_BUILD = "1";
   assert.equal(
     (await sync.POST(request("/api/account/sync", "{}"))).status,

@@ -1,12 +1,18 @@
 // Independent React roots live outside AccountGate. Invalidate their handles
 // synchronously, including callbacks queued before the account was locked.
 let active = false;
+let generation = 0;
 const cleanups = new Set<() => void>();
 export function activatePrivateUI() {
   active = true;
 }
 export function privateUIOpen() {
   return active && !document.body.inert && !document.hidden;
+}
+// A permission prompt can finish after logout, even in an active new view.
+export function privateTask() {
+  const started = generation;
+  return () => started === generation && privateUIOpen();
 }
 export function ownPrivateUI(cleanup: () => void) {
   if (!active) {
@@ -19,6 +25,7 @@ export function ownPrivateUI(cleanup: () => void) {
   };
 }
 export function discardPrivateUI() {
+  generation++;
   active = false;
   for (const cleanup of [...cleanups]) {
     cleanups.delete(cleanup);

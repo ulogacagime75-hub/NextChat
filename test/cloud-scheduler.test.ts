@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { jest } from "@jest/globals";
-import { SyncError } from "../app/account/cloud";
+import { SyncError, SyncPaused, SyncThrottled } from "../app/account/cloud";
 import {
   scheduleCloud,
   type Outcome,
@@ -126,5 +126,70 @@ test("foreground wake after auth checks never bypasses denied sync backoff", asy
   }
   expect(run).toHaveBeenCalledTimes(3);
   expect(check).toHaveBeenCalledTimes(2);
+  r.stop();
+});
+
+test("a suspended synchronization never reports an auth error or restarts on edits alone", async () => {
+  const { r, run, report, check } = fixture();
+  run.mockRejectedValueOnce(new SyncPaused());
+  await r.start();
+  expect(check).not.toHaveBeenCalled();
+  expect(report.mock.lastCall?.[0]).toMatchObject({
+    pending: true,
+    busy: false,
+  });
+  r.pause();
+  r.edit();
+  await r.start("manual");
+  await expect(r.read(async () => [])).rejects.toBeInstanceOf(SyncPaused);
+  await jest.advanceTimersByTimeAsync(90000);
+  expect(run).toHaveBeenCalledTimes(1);
+  r.wake();
+  await jest.advanceTimersByTimeAsync(200);
+  expect(run).toHaveBeenCalledTimes(2);
+  r.stop();
+});
+
+test("an older suspended job cannot overwrite a newer result after resume", async () => {
+  const { r, run, report, check } = fixture();
+  let reject!: (reason: Error) => void;
+  run.mockImplementationOnce(
+    () =>
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+  );
+  const old = r.start();
+  r.pause();
+  r.wake();
+  await jest.advanceTimersByTimeAsync(200);
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(report.mock.lastCall?.[0].pending).toBe(false);
+  reject(new SyncError(403));
+  await old;
+  expect(check).not.toHaveBeenCalled();
+  expect(report.mock.lastCall?.[0].pending).toBe(false);
+  r.stop();
+});
+
+test("history cooldown covers edits and manual actions across a pause", async () => {
+  const { r, run, check } = fixture();
+  await expect(
+    r.read(async () => {
+      throw new SyncThrottled(97000);
+    }),
+  ).rejects.toMatchObject({ status: 429 });
+  r.pause();
+  r.wake();
+  r.edit();
+  await r.start("manual");
+  const read = jest.fn(async () => []);
+  await expect(r.read(read)).rejects.toMatchObject({ status: 429 });
+  expect(read).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(96999);
+  expect(run).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(1);
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(check).not.toHaveBeenCalled();
   r.stop();
 });

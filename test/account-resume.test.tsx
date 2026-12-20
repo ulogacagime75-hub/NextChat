@@ -71,6 +71,8 @@ test.each([
     id: "fixture",
     email: "fixture@example.invalid",
     cloud: true,
+    keyTag: "a".repeat(64),
+    sessionTag: "b".repeat(64),
   };
   const fetchMock = jest.fn<typeof fetch>(async (_, options) => {
     actions.push(JSON.parse(String(options?.body)).action);
@@ -139,7 +141,7 @@ test.each([
   });
   window.addEventListener("nc-save-draft", save);
   global.fetch = fetchMock;
-  // These cases exercise a long lock, outside the short return window.
+  // A long return checks silently while the existing lease is valid.
   const realNow = Date.now;
   let elapsed = 0;
   const clock = jest
@@ -159,27 +161,27 @@ test.each([
     expect(root.visibility).toBe("hidden");
     expect(save).toHaveBeenCalledTimes(1);
     visibility(false);
-    expect(root.visibility).toBe("hidden");
-    await waitFor(() => expect(root.visibility).toBe(""));
+    expect(root.visibility).toBe("");
+    await waitFor(() => expect(actions).toHaveLength(2));
     expect(screen.getByText("fixture workspace")).toBeVisible();
     if (scenario === "storage") {
       fireEvent(window, new Event("fixture-vault-error"));
     } else {
-      visibility(true);
       if (scenario === "faultDuringSave")
         save.mockImplementationOnce(() =>
           window.dispatchEvent(new Event("fixture-vault-error")),
         );
+      visibility(true);
       visibility(false);
-      expect(root.visibility).toBe("hidden");
+      expect(root.visibility).toBe("");
     }
     if (scenario === "late") {
       await waitFor(() => expect(resolveLate).toBeDefined());
       visibility(true);
       visibility(false);
-      expect(document.body.inert).toBe(true);
+      expect(document.body.inert).toBe(false);
       resolveLate!(success());
-      await waitFor(() => expect(document.body.inert).toBe(false));
+      await waitFor(() => expect(actions).toHaveLength(4));
       expect(actions).toEqual(["session", "check", "check", "check"]);
       expect(lock).not.toHaveBeenCalled();
       return;
@@ -195,11 +197,12 @@ test.each([
         "switch",
       ].includes(scenario)
     ) {
-      await waitFor(() => expect(pauseVault).toHaveBeenCalledTimes(1));
+      await screen.findByText(/正在自动重试/);
+      expect(pauseVault).not.toHaveBeenCalled();
       const workspace = screen.getByText("fixture workspace");
-      expect(workspace).not.toBeVisible();
-      expect(document.body.inert).toBe(true);
-      expect(document.documentElement.dataset.ncStatus).toContain("正在验证");
+      expect(workspace).toBeVisible();
+      expect(document.body.inert).toBe(false);
+      expect(document.documentElement.dataset.ncPaused).toBe("1");
       if (scenario === "epoch") {
         fireEvent(
           window,
@@ -207,17 +210,28 @@ test.each([
         );
         expect(screen.getByRole("alert")).toHaveTextContent("登录状态已变化");
       } else if (scenario !== "switch" && scenario !== "revoked") {
-        await waitFor(() => expect(resume).toHaveBeenCalledTimes(1), {
-          timeout: 3000,
-        });
+        await waitFor(
+          () =>
+            expect(document.documentElement.dataset.ncPaused).toBeUndefined(),
+          {
+            timeout: 3000,
+          },
+        );
         expect(document.body.inert).toBe(false);
         expect(screen.getByText("fixture workspace")).toBe(workspace);
         expect(workspace).toBeVisible();
-        expect(actions).toEqual(["session", "check", "check", "session"]);
+        expect(actions).toEqual(["session", "check", "check", "check"]);
         expect(lock).not.toHaveBeenCalled();
         expect(unlock).toHaveBeenCalledTimes(1);
         return;
       }
+    }
+    if (scenario === "limited") {
+      expect(await screen.findByText(/过于频繁/)).toBeVisible();
+      expect(screen.getByText("fixture workspace")).toBeVisible();
+      expect(document.documentElement.dataset.ncPaused).toBe("1");
+      expect(lock).not.toHaveBeenCalled();
+      return;
     }
     expect(
       await screen.findByText("私人空间已锁定", {}, { timeout: 3000 }),
@@ -229,16 +243,14 @@ test.each([
       expect(screen.getByRole("alert")).toHaveTextContent("无法安全打开");
     if (scenario === "switch" || scenario === "revoked") {
       await screen.findByText(/未能确认原账号/, {}, { timeout: 3000 });
-      expect(actions).toEqual(["session", "check", "check", "session"]);
+      expect(actions).toEqual(["session", "check", "check", "check"]);
     } else {
       if (scenario === "storage" || scenario === "faultDuringSave")
         expect(screen.getByRole("alert")).toHaveTextContent("本机数据");
       if (scenario === "access")
         expect(screen.getByRole("alert")).toHaveTextContent("站点访问验证");
-      if (scenario === "limited")
-        expect(screen.getByRole("alert")).toHaveTextContent("过于频繁");
       expect(actions).toEqual(
-        scenario === "storage"
+        scenario === "storage" || scenario === "faultDuringSave"
           ? ["session", "check"]
           : ["session", "check", "check"],
       );
@@ -249,6 +261,9 @@ test.each([
     clock.mockRestore();
     view.unmount();
     root.visibility = previous;
+    document.body.inert = false;
+    document.body.style.opacity = "";
+    delete document.documentElement.dataset.ncPaused;
     window.removeEventListener("nc-save-draft", save);
     restore.forEach((fn) => fn());
   }

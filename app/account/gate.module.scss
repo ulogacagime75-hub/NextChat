@@ -188,3 +188,41 @@
   opacity: 0 !important;
   pointer-events: none;
 }
+
+.narrow {
+  @extend .account;
+  flex-direction: column;
+}
+.delay {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 16px;
+  select,
+  input {
+    background: var(--white);
+    color: var(--black);
+    border: 1px solid var(--border-in-light);
+    border-radius: 8px;
+    font-size: 16px;
+    padding: 9px;
+    min-width: 0;
+  }
+}
+.notice {
+  position: fixed;
+  pointer-events: none;
+  z-index: 1000;
+  top: max(3px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 92vw;
+  color: #174b43;
+  background: #e3f4ef;
+  font:
+    12px/1.45 system-ui,
+    sans-serif;
+  border-radius: 8px;
+  padding: 4px 9px;
+  box-shadow: 0 2px 12px #193d351a;
+}

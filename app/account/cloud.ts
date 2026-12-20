@@ -31,9 +31,31 @@ import type { cloudVault } from "./vault";
 export type CryptoBox = NonNullable<ReturnType<typeof cloudVault>>;
 export type TextChat = ReturnType<typeof chatForCloud>;
 export type Transport = (op: Operation) => Promise<unknown[]>;
-export function transport(box: CryptoBox, signal: AbortSignal): Transport {
+// A local suspension has no HTTP status. Only the server can deny a request.
+export class SyncPaused extends Error {}
+export class SyncThrottled extends SyncError {
+  constructor(readonly retryMs = 60000) {
+    super(429);
+  }
+}
+
+function retryDelay(header?: string | null) {
+  if (!header) return 60000;
+  const delay = /^\d+$/.test(header)
+    ? Number(header) * 1000
+    : Date.parse(header) - Date.now();
+  // Never retry faster than our own one-minute budget.
+  return Number.isFinite(delay) ? Math.max(60000, delay) : 60000;
+}
+
+export function transport(
+  box: CryptoBox,
+  signal: AbortSignal,
+  revoked: () => void,
+): Transport {
   return async (job) => {
-    if (!box.active() || signal.aborted) throw new SyncError(401);
+    const active = () => box.active() && !signal.aborted;
+    if (!active()) throw new SyncPaused();
     const controller = new AbortController();
     const cancel = () => controller.abort();
     const timer = setTimeout(cancel, 30000);
@@ -51,11 +73,28 @@ export function transport(box: CryptoBox, signal: AbortSignal): Transport {
         signal: controller.signal,
         body: JSON.stringify({ owner: box.owner, ...job }),
       });
+      // A confirmed revocation applies even if a hide/cancel raced the
+      // response. Each document owns one vault, never a successor's.
+      if (
+        (r.status === 401 || r.status === 403) &&
+        r.headers?.get("X-NextChat-Revoked") === "1" &&
+        box.active()
+      ) {
+        revoked();
+        throw new SyncPaused();
+      }
+      if (!active()) throw new SyncPaused();
+      if (r.status === 429)
+        throw new SyncThrottled(retryDelay(r.headers?.get("Retry-After")));
       if (!r.ok) throw new SyncError(r.status);
       const { rows } = await r.json();
-      if (!Array.isArray(rows) || !box.active() || signal.aborted)
+      if (!active()) throw new SyncPaused();
+      if (!Array.isArray(rows) || controller.signal.aborted)
         throw new SyncError(503);
       return rows;
+    } catch (e) {
+      if (!active()) throw new SyncPaused();
+      throw e;
     } finally {
       clearTimeout(timer);
       signal.removeEventListener("abort", cancel);
@@ -71,6 +110,7 @@ export async function readVersion(
   localRaw?: string,
 ) {
   const rows = await send({ op: "read", id, rev });
+  if (!box.active()) throw new SyncPaused();
   if (rows.length === 0) throw new SyncError(409);
   const entry = rows[0] as Record<string, unknown>;
   requireValid(
@@ -102,8 +142,10 @@ export async function readVersion(
       parts.set(piece.tag, await openPart(box, id, piece));
     }
   }
-  requireValid(box.active());
-  return reassemble(id, manifest, parts);
+  if (!box.active()) throw new SyncPaused();
+  const data = await reassemble(id, manifest, parts);
+  if (!box.active()) throw new SyncPaused();
+  return data;
 }
 
 async function upload(
@@ -198,14 +240,21 @@ export function restored(fresh: () => ChatSession, chat: TextChat) {
 // projection different from that base. No second queue or deletion by omission.
 export async function synchronize(
   box: CryptoBox,
-  send: Transport,
+  request: Transport,
   local: Local,
   manualId?: string,
 ) {
   const guard = () => {
-    if (!box.active() || !local.active()) throw new SyncError(401);
+    if (!box.active() || !local.active()) throw new SyncPaused();
   };
-  guard();
+  // Recheck around *each* batch, including paged heads, not just each chat.
+  // A dropped acknowledgement is reconciled against the next remote head.
+  const send: Transport = async (operation) => {
+    guard();
+    const result = await request(operation);
+    guard();
+    return result;
+  };
   const remote = await heads(send);
   const seen = new Set<string>();
   let conflicts = 0,

@@ -30,6 +30,8 @@ test("retain the same chat, writer, draft and position through lock screen, offl
     email: "fixture@example.invalid",
     vault: "be".repeat(32),
     cloud: true,
+    keyTag: "a".repeat(64),
+    sessionTag: "b".repeat(64),
   };
   const originals = [
     [window, "isSecureContext"],
@@ -97,7 +99,15 @@ test("retain the same chat, writer, draft and position through lock screen, offl
       ok: !deny,
       headers: new Headers({ "Content-Type": "application/json" }),
       json: async () =>
-        deny ? {} : action === "session" ? fixture : { id: fixture.id },
+        deny
+          ? {}
+          : action === "session"
+          ? fixture
+          : {
+              id: fixture.id,
+              keyTag: fixture.keyTag,
+              sessionTag: fixture.sessionTag,
+            },
     } as Response;
   });
   const now = Date.now;
@@ -157,29 +167,42 @@ test("retain the same chat, writer, draft and position through lock screen, offl
     Object.defineProperty(node, "scrollHeight", { value: 2600 });
     online = false;
     vis(false);
-    masked();
-    expect(document.documentElement.dataset.ncStatus).toContain("离线");
-    expect(accountStorage().getItem("same-chat")).toBeNull();
-    expect(box.active()).toBe(false);
+    await shown();
+    expect(screen.getByRole("status")).toHaveTextContent("离线");
+    expect(accountStorage().getItem("same-chat")).toBe("仅本机中文草稿 📝");
+    expect(box.active()).toBe(true);
+    expect(document.documentElement.dataset.ncPaused).toBe("1");
     expect(actions).toHaveLength(2);
+    fireEvent.change(input, { target: { value: "离线继续编辑" } });
+    fireEvent(window, new Event("nc-save-draft"));
+    expect(accountStorage().getItem("same-chat")).toBe("离线继续编辑");
+    expect(JSON.stringify(localStorage)).not.toContain("离线继续编辑");
+    fireEvent.change(input, { target: { value: "仅本机中文草稿 📝" } });
     online = true;
     fireEvent(window, new Event("online"));
     fireEvent(window, new Event("online"));
+    await waitFor(() =>
+      expect(document.documentElement.dataset.ncPaused).toBeUndefined(),
+    );
     await shown();
-    expect(actions).toEqual(["session", "check", "session"]);
+    expect(actions).toEqual(["session", "check", "check"]);
     expect(node.scrollTop).toBeGreaterThanOrEqual(2280);
     drop = true;
     vis(true);
     vis(false);
-    await waitFor(() => expect(box.active()).toBe(false));
-    masked();
+    await screen.findByText(/正在自动重试/);
+    expect(box.active()).toBe(true);
+    await waitFor(
+      () => expect(document.documentElement.dataset.ncPaused).toBeUndefined(),
+      { timeout: 2500 },
+    );
     await shown();
-    expect(actions.slice(3)).toEqual(["check", "session"]);
-    // Revocation while suspended must unmount the tree and release its writer.
+    expect(actions.slice(3)).toEqual(["check", "check"]);
+    // A denial on reconnect must unmount the tree and release its writer.
     vis(true);
     online = false;
     vis(false);
-    masked();
+    await shown();
     deny = true;
     online = true;
     fireEvent(window, new Event("online"));

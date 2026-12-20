@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { privateTask } from "./account/private-ui";
 import { showToast } from "./components/ui-lib";
 import Locale from "./locales";
 import { RequestMessage } from "./client/api";
@@ -26,27 +27,37 @@ export function trimTopic(topic: string) {
 }
 
 export async function copyToClipboard(text: string) {
+  const current = privateTask();
+  if (!current()) return;
   try {
     if (window.__TAURI__) {
-      window.__TAURI__.writeText(text);
+      await window.__TAURI__.writeText(text);
     } else {
       await navigator.clipboard.writeText(text);
     }
-
-    showToast(Locale.Copy.Success);
-  } catch (error) {
+    if (current()) showToast(Locale.Copy.Success);
+  } catch {
+    if (!current()) return;
     const textArea = document.createElement("textarea");
-    textArea.value = text;
-    document.body.appendChild(textArea);
-    textArea.focus();
-    textArea.select();
+    const previous = document.activeElement;
+    textArea.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+    textArea.readOnly = true;
     try {
-      if (!document.execCommand("copy")) throw new Error("Clipboard unavailable");
-      showToast(Locale.Copy.Success);
-    } catch (error) {
-      showToast(Locale.Copy.Failed);
+      textArea.value = text;
+      document.body.appendChild(textArea);
+      textArea.focus({ preventScroll: true });
+      textArea.select();
+      if (!current()) return;
+      const copied = document.execCommand("copy");
+      if (current()) showToast(copied ? Locale.Copy.Success : Locale.Copy.Failed);
+    } catch {
+      if (current()) showToast(Locale.Copy.Failed);
+    } finally {
+      textArea.value = "";
+      textArea.remove();
+      if (current() && previous instanceof HTMLElement && previous.isConnected)
+        previous.focus({ preventScroll: true });
     }
-    document.body.removeChild(textArea);
   }
 }
 

@@ -1,76 +1,43 @@
-export class TemporaryFailure extends Error {}
+// An in-memory local lease can only be extended by the account server.
+// Neither a UI event, a successful sync nor re-opening a tab creates a lease.
+export const localLifetime = 24 * 60 * 60 * 1000;
+export const heartbeat = 120_000;
+export const freshFor = 15_000;
 
-// Only a fresh session response for the current foreground interval
-// can resume the existing writer. A terminal lock is never reversible.
-export function recoverSession<T>(
-  probe: () => Promise<T | false>,
-  current: () => boolean,
-  reopen: (verified: T) => void,
-  status: (text: string) => void,
-  failed: () => void,
-) {
-  let stopped = false,
-    running = false,
-    attempts = 0,
-    generation = 0;
-  const online = () => navigator.onLine !== false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expires = Date.now() + 180000;
-  const deadline = setTimeout(finish, 180000);
-  const stop = () => {
-    clearTimeout(deadline);
-    stopped = true;
-    clearTimeout(timer);
-    window.removeEventListener("online", schedule);
-    window.removeEventListener("offline", schedule);
-    document.removeEventListener("visibilitychange", schedule);
+export class TemporaryFailure extends Error {
+  constructor(readonly cooldown = 0) {
+    super("Temporarily unavailable");
+  }
+}
+
+// performance.now() may stop during mobile sleep; Date.now() can roll back.
+// Use the larger elapsed time and never accept a backwards wall clock.
+export function localLease() {
+  const wall = Date.now(),
+    mono = performance.now();
+  let previous = wall;
+  return () => {
+    const now = Date.now();
+    if (now < previous) return -1;
+    previous = now;
+    return Math.max(now - wall, performance.now() - mono);
   };
-  function finish() {
-    if (stopped) return;
-    stop();
-    failed();
-  }
-  async function run() {
-    timer = undefined;
-    if (stopped || running || document.hidden) return;
-    if (!online()) return schedule();
-    const started = generation;
-    running = true;
-    attempts++;
-    try {
-      if (!current() || Date.now() >= expires) return finish();
-      const verified = await probe();
-      if (!verified) return finish();
-      if (stopped) return;
-      if (!current() || Date.now() >= expires) return finish();
-      if (started === generation && !document.hidden && online()) {
-        reopen(verified);
-        stop();
-        return;
-      }
-    } catch (error) {
-      if (!(error instanceof TemporaryFailure)) return finish();
-    } finally {
-      running = false;
-    }
-    schedule();
-  }
-  function schedule() {
-    if (document.hidden) generation++;
-    if (stopped || running) return;
-    clearTimeout(timer);
-    if (attempts >= 2 || Date.now() >= expires) return finish();
-    if (document.hidden) return;
-    if (!online()) {
-      status("已离线，正在等待网络恢复");
-      return;
-    }
-    status("网络恢复中，正在验证身份…");
-    timer = setTimeout(run, attempts === 0 ? 1000 : 3000);
-  }
-  window.addEventListener("online", schedule);
-  window.addEventListener("offline", schedule);
-  document.addEventListener("visibilitychange", schedule);
-  schedule();
-  return stop;
+}
+
+export function retryDelay(attempt: number) {
+  return Math.min(120_000, 1000 * 3 ** Math.min(attempt, 5));
+}
+
+export function retryAfter(header?: string | null) {
+  const value = header?.trim() ?? "";
+  const delay = /^\d+$/.test(value)
+    ? Number(value) * 1000
+    : Date.parse(value) - Date.now();
+  return Math.max(60_000, Number.isFinite(delay) ? delay : 0);
+}
+
+export function nextCheck(expiresAt: unknown) {
+  return typeof expiresAt === "number" && Number.isFinite(expiresAt)
+    ? Math.min(heartbeat, Math.max(5_000, expiresAt - Date.now() - 30_000))
+    : heartbeat;
 }

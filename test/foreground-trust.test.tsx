@@ -15,6 +15,8 @@ jest.unstable_mockModule("@/app/components/home", () => ({
 
 test.each([
   "coalesce",
+  "focusAfterFreeze",
+  "touchAfterFreeze",
   "slow",
   "revoked",
   "offline",
@@ -25,6 +27,12 @@ test.each([
   "expired",
   "repeated",
   "storage",
+  "overnight",
+  "thirtyMinutes",
+  "expiredLease",
+  "rotatedKey",
+  "replacedSession",
+  "explicitRevocation",
 ])("short return boundaries: %s", async (scenario) => {
   const { AccountGate } = await import("../app/account/gate");
   const undo: Array<() => void> = [];
@@ -38,6 +46,8 @@ test.each([
   }
   lock.mockClear();
   const actions: string[] = [];
+  const reload = jest.fn();
+  patch(window, "location", { ...window.location, reload });
   let status = 200;
   let finish: (() => void) | undefined;
   let hold = false;
@@ -59,7 +69,17 @@ test.each([
       ok: status === 200,
       status,
       headers: new Headers({ "content-type": "application/json" }),
-      json: async () => ({ id: "A" }),
+      json: async () => ({
+        id: "A",
+        keyTag: (scenario === "rotatedKey" && actions.length > 1
+          ? "c"
+          : "a"
+        ).repeat(64),
+        sessionTag: (scenario === "replacedSession" && actions.length > 1
+          ? "d"
+          : "b"
+        ).repeat(64),
+      }),
     };
   });
   const vis = (hidden: boolean) => {
@@ -74,11 +94,25 @@ test.each([
       act(async () => {
         await jest.advanceTimersByTimeAsync(ms);
       });
-    if (["slow", "revoked", "expired"].includes(scenario))
+    if (
+      ["slow", "revoked", "expired", "rotatedKey", "replacedSession"].includes(
+        scenario,
+      )
+    )
       await tick(scenario === "expired" ? 61000 : 25000);
     vis(true);
     expect(document.body.inert).toBe(true);
-    await tick(5000);
+    await tick(
+      scenario === "overnight"
+        ? 12 * 3600000
+        : scenario === "thirtyMinutes"
+        ? 1800000
+        : scenario === "expiredLease"
+        ? 24 * 3600000
+        : 5000,
+    );
+    if (scenario === "explicitRevocation")
+      fireEvent(window, new Event("nc-account-revoked"));
     if (scenario === "cached") fireEvent(window, new Event("pagehide"));
     if (scenario === "changed")
       localStorage.setItem("fixture-epoch", "locked:other");
@@ -88,32 +122,44 @@ test.each([
       fireEvent(window, new Event("nc-check-account"));
     if (scenario === "revoked") status = 401;
     hold = scenario === "slow";
-    vis(false);
+    if (scenario === "focusAfterFreeze" || scenario === "touchAfterFreeze") {
+      patch(document, "hidden", false);
+      fireEvent(
+        window,
+        new Event(scenario === "focusAfterFreeze" ? "focus" : "touchstart"),
+      );
+    } else vis(false);
+    if (
+      ["expiredLease", "explicitRevocation", "changed", "clock"].includes(
+        scenario,
+      )
+    ) {
+      await tick(1);
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(reload).toHaveBeenCalledTimes(scenario === "expiredLease" ? 1 : 0);
+      expect(actions).toEqual(["session"]);
+      return;
+    }
+    expect(document.body.inert).toBe(false);
+    expect(screen.getByRole("textbox")).toBe(node);
+    await tick(1);
     if (
       [
         "expired",
         "cached",
         "deniedSync",
         "offline",
-        "changed",
-        "clock",
+        "overnight",
+        "thirtyMinutes",
       ].includes(scenario)
     ) {
-      expect(document.body.inert).toBe(true);
-      if (scenario === "changed") {
-        await tick(1);
-        expect(lock).toHaveBeenCalled();
-      } else {
-        await tick(1);
-        expect(actions).toEqual(["session", "check"]);
-        expect(document.body.inert).toBe(false);
-      }
+      expect(actions).toEqual(["session", "check"]);
+      expect(document.body.inert).toBe(false);
+      expect(screen.getByRole("textbox")).toBe(node);
       return;
     }
-    expect(document.body.inert).toBe(false);
-    expect(screen.getByRole("textbox")).toBe(node);
-    await tick(1);
-    if (scenario === "revoked") {
+    if (["revoked", "replacedSession", "rotatedKey"].includes(scenario)) {
       expect(screen.queryByRole("textbox")).toBeNull();
       expect(lock).toHaveBeenCalledTimes(1);
       expect(actions).toEqual(["session", "check"]);
@@ -128,11 +174,13 @@ test.each([
     }
     if (scenario === "slow") {
       expect(actions).toEqual(["session", "check"]);
-      await tick(1510);
-      expect(document.body.inert).toBe(true);
+      await tick(15100);
+      expect(document.body.inert).toBe(false);
+      expect(document.documentElement.dataset.ncPaused).toBe("1");
       await act(async () => finish!());
       expect(document.body.inert).toBe(false);
       expect(screen.getByRole("textbox")).toBe(node);
+      expect(document.documentElement.dataset.ncPaused).toBeUndefined();
       return;
     }
     if (scenario === "repeated") {

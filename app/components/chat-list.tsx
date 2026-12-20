@@ -10,28 +10,28 @@ import {
 } from "@hello-pangea/dnd";
 
 import { useChatStore } from "../store";
+import { traceUI } from "../account/ui-trace";
 
 import Locale from "../locales";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Path } from "../constant";
 import { MaskAvatar } from "./mask";
 import { Mask } from "../store/mask";
-import { useRef, useEffect } from "react";
+import { useRef, useEffect, useMemo, type MouseEventHandler } from "react";
 import { showConfirm } from "./ui-lib";
 import { useMobileScreen } from "../utils";
 import clsx from "clsx";
 
 export function ChatItem(props: {
   onClick?: () => void;
-  onDelete?: () => void;
+  onDelete?: MouseEventHandler<HTMLButtonElement>;
   title: string;
   count: number;
-  time: string;
+  time: number;
   selected: boolean;
   id: string;
   index: number;
   narrow?: boolean;
-  mobile: boolean;
   mask: Mask;
 }) {
   const draggableRef = useRef<HTMLDivElement | null>(null);
@@ -44,81 +44,78 @@ export function ChatItem(props: {
   }, [props.selected]);
 
   const { pathname: currentPath } = useLocation();
-  const Details = props.mobile ? "button" : "div";
+  const formattedTime = useMemo(
+    () => (props.narrow ? "" : new Date(props.time).toLocaleString()),
+    [props.time, props.narrow],
+  );
   return (
     <Draggable draggableId={`${props.id}`} index={props.index}>
       {(provided) => (
         <div
           className={clsx(styles["chat-item"], {
-            [styles["chat-touch"]]: props.mobile,
             [styles["chat-item-selected"]]:
               props.selected &&
               (currentPath === Path.Chat || currentPath === Path.Home),
           })}
-          onClick={props.mobile ? undefined : props.onClick}
           ref={(ele) => {
             draggableRef.current = ele;
             provided.innerRef(ele);
           }}
           {...provided.draggableProps}
-          {...(props.mobile ? {} : provided.dragHandleProps)}
           title={`${props.title}\n${Locale.ChatItem.ChatItemCount(
             props.count,
           )}`}
         >
-          {/* A touch held for 120 ms starts a drag and cancels click.
-              Keep that sensor off the session open target. */}
-          {props.mobile && (
-            <span
-              className={styles["chat-grip"]}
-              {...provided.dragHandleProps}
-              aria-label="拖动调整会话顺序"
-            >
-              <DragIcon />
-            </span>
-          )}
-          {props.narrow ? (
-            <div className={styles["chat-item-narrow"]}>
-              <div className={clsx(styles["chat-item-avatar"], "no-dark")}>
-                <MaskAvatar
-                  avatar={props.mask.avatar}
-                  model={props.mask.modelConfig.model}
-                />
-              </div>
-              <div className={styles["chat-item-narrow-count"]}>
-                {props.count}
-              </div>
-            </div>
-          ) : (
-            <Details
-              {...(props.mobile
-                ? {
-                    type: "button" as const,
-                    className: styles["chat-open"],
-                    onClick: props.onClick,
-                  }
-                : {})}
-            >
-              <span className={styles["chat-item-title"]}>{props.title}</span>
-              <span className={styles["chat-item-info"]}>
-                <span className={styles["chat-item-count"]}>
-                  {Locale.ChatItem.ChatItemCount(props.count)}
+          {/* A long press starts a drag even on wide touch screens. Only the
+              dedicated grip may claim it, including in the collapsed sidebar. */}
+          <span
+            className={styles["chat-grip"]}
+            {...provided.dragHandleProps}
+            aria-label="拖动调整会话顺序"
+          >
+            <DragIcon />
+          </span>
+          <button
+            type="button"
+            className={styles["chat-open"]}
+            onClick={props.onClick}
+            aria-current={props.selected ? "true" : undefined}
+            aria-label={props.narrow ? props.title : undefined}
+          >
+            {props.narrow ? (
+              <span className={styles["chat-item-narrow"]}>
+                <span className={clsx(styles["chat-item-avatar"], "no-dark")}>
+                  <MaskAvatar
+                    avatar={props.mask.avatar}
+                    model={props.mask.modelConfig.model}
+                  />
                 </span>
-                <span className={styles["chat-item-date"]}>{props.time}</span>
+                <span className={styles["chat-item-narrow-count"]}>
+                  {props.count}
+                </span>
               </span>
-            </Details>
-          )}
-
-          <div
+            ) : (
+              <>
+                <span className={styles["chat-item-title"]}>{props.title}</span>
+                <span className={styles["chat-item-info"]}>
+                  <span className={styles["chat-item-count"]}>
+                    {Locale.ChatItem.ChatItemCount(props.count)}
+                  </span>
+                  <span className={styles["chat-item-date"]}>
+                    {formattedTime}
+                  </span>
+                </span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            aria-label={`${Locale.Chat.Actions.Delete} ${props.title}`}
             className={styles["chat-item-delete"]}
-            onClickCapture={(e) => {
-              props.onDelete?.();
-              e.preventDefault();
-              e.stopPropagation();
-            }}
+            onClick={props.onDelete}
           >
             <DeleteIcon />
-          </div>
+          </button>
         </div>
       )}
     </Draggable>
@@ -134,15 +131,18 @@ export function ChatList(props: { narrow?: boolean }) {
       state.moveSession,
     ],
   );
-  const chatStore = useChatStore();
   const navigate = useNavigate();
   const isMobileScreen = useMobileScreen();
 
   const onDragEnd: OnDragEndResponder = (result) => {
     const { destination, source } = result;
-    if (!destination) {
+    if (!destination || document.hidden || document.body.inert) return;
+    const current = useChatStore.getState().sessions;
+    if (
+      current[source.index]?.id !== result.draggableId ||
+      destination.index >= current.length
+    )
       return;
-    }
 
     if (
       destination.droppableId === source.droppableId &&
@@ -166,25 +166,43 @@ export function ChatList(props: { narrow?: boolean }) {
             {sessions.map((item, i) => (
               <ChatItem
                 title={item.topic}
-                time={new Date(item.lastUpdate).toLocaleString()}
+                time={item.lastUpdate}
                 count={item.messages.length}
                 key={item.id}
                 id={item.id}
                 index={i}
                 selected={i === selectedIndex}
-                mobile={isMobileScreen}
                 onClick={() => {
                   if (document.hidden || document.body.inert) return;
+                  if (useChatStore.getState().sessions[i]?.id !== item.id)
+                    return;
+                  traceUI("select");
                   selectSession(i);
+                  if (document.hidden || document.body.inert) return;
                   navigate(Path.Chat);
+                  traceUI("navigated");
                 }}
-                onDelete={async () => {
+                onDelete={async (event) => {
+                  if (document.hidden || document.body.inert) return;
+                  const button = event.currentTarget;
+                  const confirm =
+                    props.narrow ||
+                    isMobileScreen ||
+                    navigator.maxTouchPoints > 0;
+                  if (confirm && !(await showConfirm(Locale.Home.DeleteChat)))
+                    return;
                   if (
-                    (!props.narrow && !isMobileScreen) ||
-                    (await showConfirm(Locale.Home.DeleteChat))
-                  ) {
-                    chatStore.deleteSession(i);
-                  }
+                    !button.isConnected ||
+                    document.hidden ||
+                    document.body.inert
+                  )
+                    return;
+                  // Sync can change the row order while the dialog is open.
+                  const current = useChatStore.getState();
+                  const index = current.sessions.findIndex(
+                    (s) => s.id === item.id,
+                  );
+                  if (index >= 0) current.deleteSession(index);
                 }}
                 narrow={props.narrow}
                 mask={item.mask}

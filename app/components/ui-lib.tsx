@@ -13,6 +13,7 @@ import MinIcon from "../icons/min.svg";
 import Locale from "../locales";
 
 import { createRoot } from "react-dom/client";
+import { ownPrivateUI, privateUIOpen } from "../account/private-ui";
 import React, {
   CSSProperties,
   HTMLProps,
@@ -45,7 +46,10 @@ export function Popover(props: {
   );
 }
 
-export function Card(props: { children: React.JSX.Element[]; className?: string }) {
+export function Card(props: {
+  children: React.JSX.Element[];
+  className?: string;
+}) {
   return (
     <div className={clsx(styles.card, props.className)}>{props.children}</div>
   );
@@ -178,25 +182,53 @@ export function Modal(props: ModalProps) {
   );
 }
 
-export function showModal(props: ModalProps) {
+function privateLayer(className: string, onDispose?: () => void) {
   const div = document.createElement("div");
-  div.className = "modal-mask";
+  div.className = className;
   document.body.appendChild(div);
-
   const root = createRoot(div);
-  const closeModal = () => {
-    props.onClose?.();
-    root.unmount();
+  let destroyed = false;
+  let unregister = () => {};
+  const dispose = () => {
+    if (destroyed) return;
+    destroyed = true;
+    unregister();
+    div.onclick = null;
+    // Detach immediately, including during React cleanup. No application
+    // action (save, delete, submit) is run when the account discards a view.
+    div.querySelectorAll("textarea,input").forEach((field) => {
+      if (
+        field instanceof HTMLTextAreaElement ||
+        field instanceof HTMLInputElement
+      )
+        field.value = "";
+    });
     div.remove();
-  };
-
-  div.onclick = (e) => {
-    if (e.target === div) {
-      closeModal();
+    try {
+      onDispose?.();
+    } finally {
+      root.unmount();
     }
   };
+  unregister = ownPrivateUI(dispose);
+  return { div, root, dispose, live: () => !destroyed && privateUIOpen() };
+}
 
-  root.render(<Modal {...props} onClose={closeModal}></Modal>);
+export function showModal(props: ModalProps, release?: () => void) {
+  if (!privateUIOpen()) {
+    release?.();
+    return;
+  }
+  const layer = privateLayer("modal-mask", release);
+  const closeModal = () => {
+    if (!layer.live()) return;
+    layer.dispose();
+    props.onClose?.();
+  };
+  layer.div.onclick = (e) => {
+    if (e.target === layer.div) closeModal();
+  };
+  layer.root.render(<Modal {...props} onClose={closeModal} />);
 }
 
 export type ToastProps = {
@@ -234,25 +266,29 @@ export function showToast(
   action?: ToastProps["action"],
   delay = 3000,
 ) {
-  const div = document.createElement("div");
-  div.className = styles.show;
-  document.body.appendChild(div);
-
-  const root = createRoot(div);
+  if (!privateUIOpen()) return;
+  let timer: ReturnType<typeof setTimeout>;
+  const layer = privateLayer(styles.show, () => clearTimeout(timer));
   const close = () => {
-    div.classList.add(styles.hide);
-
-    setTimeout(() => {
-      root.unmount();
-      div.remove();
-    }, 300);
+    clearTimeout(timer);
+    layer.div.classList.add(styles.hide);
+    timer = setTimeout(layer.dispose, 300);
   };
-
-  setTimeout(() => {
-    close();
-  }, delay);
-
-  root.render(<Toast content={content} action={action} onClose={close} />);
+  timer = setTimeout(close, delay);
+  layer.root.render(
+    <Toast
+      content={content}
+      action={
+        action && {
+          ...action,
+          onClick: () => {
+            if (layer.live()) action.onClick();
+          },
+        }
+      }
+      onClose={close}
+    />,
+  );
 }
 
 export type InputProps = React.HTMLProps<HTMLTextAreaElement> & {
@@ -321,19 +357,12 @@ export function Select(
   );
 }
 
-export function showConfirm(content: any) {
-  const div = document.createElement("div");
-  div.className = "modal-mask";
-  document.body.appendChild(div);
-
-  const root = createRoot(div);
-  const closeModal = () => {
-    root.unmount();
-    div.remove();
-  };
-
+export function showConfirm(content: React.ReactNode) {
   return new Promise<boolean>((resolve) => {
-    root.render(
+    if (!privateUIOpen()) return resolve(false);
+    const layer = privateLayer("modal-mask", () => resolve(false));
+    const closeModal = layer.dispose;
+    layer.root.render(
       <Modal
         title={Locale.UI.Confirm}
         actions={[
@@ -354,6 +383,7 @@ export function showConfirm(content: any) {
             text={Locale.UI.Confirm}
             type="primary"
             onClick={() => {
+              if (!layer.live()) return;
               resolve(true);
               closeModal();
             }}
@@ -394,21 +424,16 @@ function PromptInput(props: {
   );
 }
 
-export function showPrompt(content: any, value = "", rows = 3) {
-  const div = document.createElement("div");
-  div.className = "modal-mask";
-  document.body.appendChild(div);
-
-  const root = createRoot(div);
-  const closeModal = () => {
-    root.unmount();
-    div.remove();
-  };
-
-  return new Promise<string>((resolve) => {
+export function showPrompt(content: string, value = "", rows = 3) {
+  return new Promise<string | undefined>((resolve) => {
+    if (!privateUIOpen()) return resolve(undefined);
     let userInput = value;
-
-    root.render(
+    const layer = privateLayer("modal-mask", () => {
+      userInput = "";
+      resolve(undefined);
+    });
+    const closeModal = layer.dispose;
+    layer.root.render(
       <Modal
         title={content}
         actions={[
@@ -428,6 +453,7 @@ export function showPrompt(content: any, value = "", rows = 3) {
             text={Locale.UI.Confirm}
             type="primary"
             onClick={() => {
+              if (!layer.live()) return;
               resolve(userInput);
               closeModal();
             }}
@@ -455,23 +481,26 @@ export function showImageModal(
   style?: CSSProperties,
   boxStyle?: CSSProperties,
 ) {
-  showModal({
-    title: Locale.Export.Image.Modal,
-    defaultMax: defaultMax,
-    children: (
-      <div style={{ display: "flex", justifyContent: "center", ...boxStyle }}>
-        <img
-          src={img}
-          alt="preview"
-          style={
-            style ?? {
-              maxWidth: "100%",
+  showModal(
+    {
+      title: Locale.Export.Image.Modal,
+      defaultMax: defaultMax,
+      children: (
+        <div style={{ display: "flex", justifyContent: "center", ...boxStyle }}>
+          <img
+            src={img}
+            alt="preview"
+            style={
+              style ?? {
+                maxWidth: "100%",
+              }
             }
-          }
-        ></img>
-      </div>
-    ),
-  });
+          ></img>
+        </div>
+      ),
+    },
+    img.startsWith("blob:") ? () => URL.revokeObjectURL(img) : undefined,
+  );
 }
 
 export function Selector<T>(props: {

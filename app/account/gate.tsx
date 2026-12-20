@@ -17,6 +17,7 @@ import {
   type Identity,
 } from "./vault";
 import { AccountContext } from "./controls";
+import { activatePrivateUI, discardPrivateUI } from "./private-ui";
 import { recoverSession, TemporaryFailure } from "./resume";
 import styles from "./gate.module.scss";
 
@@ -95,6 +96,7 @@ function reveal() {
 function leave() {
   conceal();
   window.dispatchEvent(new Event("nc-save-draft"));
+  discardPrivateUI();
   lock();
 }
 
@@ -185,6 +187,7 @@ export function AccountGate({
         window.dispatchEvent(new Event("nc-save-draft"));
       opened = false;
       releaseWriter?.();
+      discardPrivateUI();
       lock();
       setHome(null);
       setMode("blocked");
@@ -317,6 +320,7 @@ export function AccountGate({
             return changed();
           }
           unlock(identity);
+          activatePrivateUI();
           opened = true;
           setEmail(identity.email);
           // Importing Home creates Zustand singletons and starts hydration.
@@ -482,7 +486,10 @@ export function AccountGate({
       disposed = true;
       cancelGrace();
       cancelRecovery.current?.();
-      if (opened) lock();
+      if (opened) {
+        discardPrivateUI();
+        lock();
+      }
       releaseWriter?.();
       window.removeEventListener("keydown", guardInput, true);
       window.removeEventListener("keyup", guardInput, true);

@@ -1681,6 +1681,7 @@ function ChatView() {
         <div className={styles["chat-main"]}>
           <div className={styles["chat-body-container"]}>
             <div
+              data-nc-reader=""
               className={styles["chat-body"]}
               ref={scrollRef}
               onScroll={(e) => onChatBodyScroll(e.currentTarget)}
@@ -1728,6 +1729,7 @@ function ChatView() {
                                       getMessageTextContent(message),
                                       10,
                                     );
+                                    if (newMessage === undefined || document.body.inert) return;
                                     let newContent:
                                       | string
                                       | MultimodalContent[] = newMessage;

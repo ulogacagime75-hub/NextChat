@@ -12,7 +12,8 @@ import { getCSSVar, useMobileScreen } from "../utils";
 
 import dynamic from "next/dynamic";
 import { Path, SlotID } from "../constant";
-import { ErrorBoundary } from "./error";
+import { ErrorBoundary, Recovery } from "./error";
+import { RouteMonitor } from "../account/trace-panel";
 
 import { getISOLang, getLang } from "../locales";
 
@@ -158,6 +159,7 @@ function Screen() {
     return (
       <Routes>
         <Route path="/artifacts/:id" element={<Artifacts />} />
+        <Route path="*" element={<Recovery />} />
       </Routes>
     );
   }
@@ -173,16 +175,34 @@ function Screen() {
           })}
         />
         <WindowContent>
-          <Routes>
-            <Route path={Path.Home} element={<Chat />} />
-            <Route path={Path.NewChat} element={<NewChat />} />
-            <Route path={Path.Masks} element={<MaskPage />} />
-            <Route path={Path.Plugins} element={<PluginPage />} />
-            <Route path={Path.SearchChat} element={<SearchChat />} />
-            <Route path={Path.Chat} element={<Chat />} />
-            <Route path={Path.Settings} element={<Settings />} />
-            <Route path={Path.McpMarket} element={<McpMarketPage />} />
-          </Routes>
+          <RouteMonitor
+            page={
+              isHome
+                ? "list"
+                : location.pathname === Path.Chat
+                ? "chat"
+                : "other"
+            }
+          />
+          <ErrorBoundary
+            key={
+              isHome || location.pathname === Path.Chat
+                ? "reader"
+                : location.pathname
+            }
+          >
+            <Routes>
+              <Route path={Path.Home} element={<Chat />} />
+              <Route path={Path.NewChat} element={<NewChat />} />
+              <Route path={Path.Masks} element={<MaskPage />} />
+              <Route path={Path.Plugins} element={<PluginPage />} />
+              <Route path={Path.SearchChat} element={<SearchChat />} />
+              <Route path={Path.Chat} element={<Chat />} />
+              <Route path={Path.Settings} element={<Settings />} />
+              <Route path={Path.McpMarket} element={<McpMarketPage />} />
+              <Route path="*" element={<Recovery />} />
+            </Routes>
+          </ErrorBoundary>
         </WindowContent>
       </>
     );

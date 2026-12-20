@@ -173,7 +173,9 @@
 }
 
 .chat-item {
-  padding: 10px 14px;
+  display: flex;
+  align-items: stretch;
+  padding: 0;
   background-color: var(--white);
   border-radius: 10px;
   margin-bottom: 10px;
@@ -183,7 +185,6 @@
   user-select: none;
   border: 2px solid transparent;
   position: relative;
-  content-visibility: auto;
 }
 
 .chat-item:hover {
@@ -194,72 +195,66 @@
   border-color: var(--primary);
 }
 
+@media (hover: hover) and (pointer: fine) and (min-width: 601px) {
+  .chat-item {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 60px;
+  }
+
+  .narrow-sidebar .chat-item {
+    contain-intrinsic-block-size: auto 80px;
+  }
+}
+
 .chat-item-title {
   font-size: 14px;
   font-weight: bolder;
   display: block;
-  width: calc(100% - 15px);
+  width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   animation: slide-in ease 0.3s;
 }
 
+.chat-grip,
 .chat-item-delete {
-  position: absolute;
-  top: 0;
-  right: 0;
-  transition: all ease 0.3s;
-  opacity: 0;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  flex-shrink: 0;
+  opacity: 0.65;
+
+  &:hover,
+  &:focus-visible {
+    opacity: 1;
+  }
+}
+
+.chat-open,
+.chat-item-delete {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  touch-action: pan-y pinch-zoom;
   cursor: pointer;
 }
 
-.chat-item:hover > .chat-item-delete {
-  opacity: 0.5;
-  transform: translateX(-4px);
+.chat-open {
+  flex: 1;
+  text-align: start;
+  padding-block: 10px;
 }
 
-.chat-item:hover > .chat-item-delete:hover {
-  opacity: 1;
-}
-
-.chat-item.chat-touch {
-  display: flex;
-  align-items: stretch;
-  padding: 0;
-  content-visibility: visible;
-
-  .chat-grip {
-    display: grid;
-    place-items: center;
-    width: 36px;
-    flex-shrink: 0;
-    opacity: 0.65;
-  }
-
-  .chat-open {
-    flex: 1;
-    min-width: 0;
-    border: 0;
-    padding: 10px 24px 10px 0;
-    text-align: start;
-    font: inherit;
-    color: inherit;
-    background: transparent;
-    touch-action: pan-y pinch-zoom;
-    cursor: pointer;
-  }
-
-  .chat-open:focus-visible {
-    outline: 2px solid var(--primary);
-    outline-offset: -2px;
-  }
-
-  .chat-item-delete {
-    opacity: 0.55;
-    transform: none;
-    padding: 4px;
-  }
+.chat-item .chat-grip:focus-visible,
+.chat-item .chat-open:focus-visible,
+.chat-item .chat-item-delete:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  border-radius: 6px;
 }
 
 .chat-item-info {
@@ -279,6 +274,9 @@
 }
 
 .narrow-sidebar {
+  // Reserve the outer edge for sidebar resizing.
+  padding-inline: 10px 14px;
+
   .sidebar-title,
   .sidebar-sub-title {
     display: none;
@@ -300,32 +298,34 @@
     }
   }
 
+  // The collapsed sidebar is 100px wide. Stack the open target above
+  // the controls so the avatar never covers a grip or a delete button.
   .chat-item {
-    padding: 0;
-    min-height: 50px;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    transition: all ease 0.3s;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     overflow: hidden;
+  }
 
-    &:hover {
-      .chat-item-narrow {
-        transform: scale(0.7) translateX(-50%);
-      }
-    }
+  .chat-grip,
+  .chat-item-delete {
+    grid-row: 2;
+    width: 100%;
+    min-height: 32px;
+  }
+
+  .chat-open {
+    grid-area: 1 / 1 / 2 / -1;
+    position: relative;
+    overflow: hidden;
+    min-height: 48px;
+    padding: 0;
   }
 
   .chat-item-narrow {
-    line-height: 0;
-    font-weight: lighter;
+    display: grid;
+    place-items: center;
     color: var(--black);
-    transform: translateX(0);
-    transition: all ease 0.3s;
-    padding: 4px;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
+    pointer-events: none;
 
     .chat-item-avatar {
       display: flex;
@@ -336,11 +336,9 @@
     }
 
     .chat-item-narrow-count {
-      font-size: 24px;
+      font-size: 22px;
       font-weight: bolder;
-      text-align: center;
       color: var(--primary);
-      opacity: 0.6;
     }
   }
 

@@ -10,6 +10,8 @@ type Position = {
   revision?: string;
   block?: number;
   delta?: number;
+  // Only set for an in-memory rotation. Saved bookmarks keep pixel deltas.
+  reflowFraction?: number;
 };
 
 function read<T>(key: string): T | undefined {
@@ -87,7 +89,7 @@ const rows = (node: HTMLElement) =>
 const blocks = (row: HTMLElement) =>
   Array.from(row.querySelectorAll<HTMLElement>("[data-block-offset]"));
 
-function capture(node: HTMLElement): Position {
+function capture(node: HTMLElement, reflow = false): Position {
   const top = Math.max(0, node.scrollTop);
   const bottom =
     node.dataset.atEnd !== "0" &&
@@ -101,6 +103,8 @@ function capture(node: HTMLElement): Position {
   const row = rows(node).find(visible);
   if (!row) return { top, bottom, start };
   const block = blocks(row).find(visible);
+  const anchor = (block ?? row).getBoundingClientRect();
+  const delta = anchor.top - bounds.top;
   return {
     top,
     bottom,
@@ -108,7 +112,11 @@ function capture(node: HTMLElement): Position {
     id: row.dataset.readingId,
     revision: row.dataset.readingRev,
     block: block ? Number(block.dataset.blockOffset) : undefined,
-    delta: (block ?? row).getBoundingClientRect().top - bounds.top,
+    delta,
+    reflowFraction:
+      reflow && delta < 0 && anchor.height > 0
+        ? delta / anchor.height
+        : undefined,
   };
 }
 
@@ -128,12 +136,13 @@ function restore(node: HTMLElement, mark: Position) {
     same && mark.block !== undefined
       ? blocks(row).find((b) => Number(b.dataset.blockOffset) === mark.block)
       : undefined;
+  const anchor = (block ?? row).getBoundingClientRect();
   const delta =
-    same && (mark.block === undefined || block) ? mark.delta ?? 0 : 0;
-  node.scrollTop +=
-    (block ?? row).getBoundingClientRect().top -
-    node.getBoundingClientRect().top -
-    delta;
+    mark.reflowFraction === undefined
+      ? mark.delta ?? 0
+      : anchor.height * mark.reflowFraction;
+  const offset = same && (mark.block === undefined || block) ? delta : 0;
+  node.scrollTop += anchor.top - node.getBoundingClientRect().top - offset;
 }
 
 // ChatView is keyed by local session ID. No chat-store updates, transcript
@@ -230,12 +239,23 @@ export function useChatPosition(
       apply.current(suspended);
       suspended = undefined;
     }
+    function reflow() {
+      if (
+        !node?.clientHeight ||
+        suspended ||
+        document.body.inert ||
+        document.hidden
+      )
+        return;
+      apply.current(capture(node, true));
+    }
     apply.current(initial);
     const intent = ["pointerdown", "touchstart", "wheel", "keydown"];
     for (const name of intent)
       node.addEventListener(name, stop, { passive: true });
     node.addEventListener("scroll", schedule, { passive: true });
     node.addEventListener("animationend", align);
+    node.addEventListener("nc-reader-reflow", reflow);
     window.addEventListener("pagehide", pause);
     window.addEventListener("nc-save-draft", pause);
     window.addEventListener("nc-view-restored", resume);
@@ -246,6 +266,7 @@ export function useChatPosition(
       for (const name of intent) node.removeEventListener(name, stop);
       node.removeEventListener("scroll", schedule);
       node.removeEventListener("animationend", align);
+      node.removeEventListener("nc-reader-reflow", reflow);
       window.removeEventListener("pagehide", pause);
       window.removeEventListener("nc-save-draft", pause);
       window.removeEventListener("nc-view-restored", resume);

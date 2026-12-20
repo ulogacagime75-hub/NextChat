@@ -7,6 +7,7 @@ import { xchacha20poly1305 } from "@noble/ciphers/chacha";
 const { chromium } = createRequire(import.meta.url)("playwright-core");
 const origin = "http://127.0.0.1:35792";
 const raw = process.argv.includes("--raw");
+const desktop = process.argv.includes("--desktop");
 const browser = await chromium.launch({
   headless: true,
   executablePath: process.env.NC_TEST_CHROME,
@@ -18,13 +19,16 @@ const browser = await chromium.launch({
 
 async function exercise() {
   const ctx = await browser.newContext({
-    isMobile: true,
-    hasTouch: true,
-    viewport: { width: 393, height: 852 },
+    isMobile: !desktop,
+    hasTouch: !desktop,
+    viewport: desktop
+      ? { width: 1280, height: 800 }
+      : { width: 393, height: 852 },
     locale: "zh-CN",
     serviceWorkers: "block",
   });
   const me = {
+    cloud: true, // Show both dialogs. The fresh profile has no sync opt-in.
     id: "00000000-0000-4000-8000-000000000008",
     vault: "d0".repeat(32),
     sessionTag: "1".repeat(64),
@@ -64,7 +68,66 @@ async function exercise() {
   const body = page.locator("[data-nc-reader]");
   await page.goto(origin);
   await editor.waitFor();
-  if (process.argv.includes("--privacy")) {
+  if (desktop) {
+    await page.locator('[data-nc-layout="split"]').waitFor();
+    const side = page.locator('[class*="sidebar-drag"]');
+    await side.waitFor();
+    const before = await body.boundingBox();
+    assert.ok(before.x > 100 && before.width < 1100);
+    await page.getByRole("button", { name: "全屏" }).click();
+    await page.waitForFunction(
+      () =>
+        document.querySelector("[data-nc-layout]").clientWidth === innerWidth,
+    );
+    const full = await body.boundingBox();
+    assert.ok(full.x > 0 && full.width > before.width);
+    // An interrupted desktop resize must not capture subsequent movements.
+    const drag = await side.boundingBox();
+    await page.mouse.move(drag.x + drag.width / 2, drag.y + 30);
+    await page.mouse.down();
+    await page.evaluate(() =>
+      window.dispatchEvent(new PointerEvent("pointercancel")),
+    );
+    await page.mouse.move(drag.x + 140, drag.y + 30);
+    await page.mouse.up();
+    assert.equal((await body.boundingBox()).x, full.x);
+    await page.evaluate(() => {
+      location.hash = "#/chat";
+    });
+    await page.waitForURL("**/#/chat");
+    for (const button of [
+      'button[aria-label="本机隐私设置"]',
+      'button[aria-label^="云同步"]',
+    ]) {
+      await page.locator(button).click();
+      const dialog = page.locator("dialog[open]");
+      await dialog.waitFor();
+      await page.setViewportSize({ width: 550, height: 560 });
+      await page.locator('[data-nc-layout="single"]').waitFor();
+      await page.evaluate(() =>
+        window.dispatchEvent(
+          new PageTransitionEvent("pagehide", { persisted: true }),
+        ),
+      );
+      assert.ok(await page.evaluate(() => document.body.inert));
+      assert.equal(await dialog.isVisible(), false);
+      await page.evaluate(() =>
+        window.dispatchEvent(
+          new PageTransitionEvent("pageshow", { persisted: true }),
+        ),
+      );
+      await dialog.locator("header button").click();
+      await dialog.waitFor({ state: "detached" });
+      await editor.focus();
+      assert.ok(await editor.evaluate((el) => document.activeElement === el));
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await side.waitFor();
+    }
+    console.log(
+      "PASS dialog privacy and interaction after split-to-single resize",
+    );
+    console.log("PASS desktop split view, full screen and cancelled resize");
+  } else if (process.argv.includes("--privacy")) {
     await page.locator('button[aria-label="本机隐私设置"]').tap();
     const policy = page.locator("dialog[open] select");
     assert.equal(await policy.inputValue(), "off");
@@ -176,11 +239,11 @@ async function exercise() {
       await page.waitForURL("**/#/chat");
       await page.locator('[data-reading-id="msg' + id + '"]').waitFor();
     };
+    const back = page.locator('button[title="查看消息列表"]');
     const list = async () => {
-      await page.evaluate(() => {
-        location.hash = "#/";
-      });
-      await page.waitForTimeout(450); // Sidebar transition.
+      await back.tap();
+      await page.waitForURL("**/#/");
+      await page.locator('[data-rfd-draggable-id="one"]').waitFor();
     };
     const anchor = () =>
       body.evaluate((node) => {
@@ -250,30 +313,77 @@ async function exercise() {
     );
     await page.waitForSelector("html[data-nc-paused]");
     await editor.fill("draft-weak");
-    await page.setViewportSize({ width: 844, height: 390 });
-    await page.waitForTimeout(700);
-    // A cancelled sidebar resize must not capture subsequent movements.
-    assert.ok(
-      await page.evaluate(async () => {
-        const width = () =>
-          document.documentElement.style.getPropertyValue("--sidebar-width");
-        const before = width();
-        const pointer = (type, x) =>
-          new PointerEvent(type, { bubbles: true, clientX: x, pointerId: 5 });
-        document
-          .querySelector('[class*="sidebar-drag"]')
-          .dispatchEvent(pointer("pointerdown", 25));
-        window.dispatchEvent(pointer("pointercancel", 25));
-        window.dispatchEvent(pointer("pointermove", 230));
-        window.dispatchEvent(pointer("pointerup", 230));
-        await new Promise((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(resolve)),
-        );
-        return !!before && width() === before;
-      }),
-    );
+    for (const [width, height] of [
+      [844, 390],
+      [810, 285],
+      [810, 160],
+      [393, 852],
+      [844, 390],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await page.waitForFunction((h) => {
+        const layout = document.querySelector('[data-nc-layout="single"]');
+        return layout?.clientHeight === h;
+      }, height);
+      assert.equal(
+        await page.locator('[data-rfd-draggable-id="one"]').isVisible(),
+        false,
+      );
+      assert.equal(await reader.getAttribute("data-reader-page"), "1");
+      assert.equal(await editor.inputValue(), "draft-weak");
+      await page.evaluate(
+        () =>
+          new Promise((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(done)),
+          ),
+      );
+      const current = await anchor();
+      assert.equal(current[0], mark[0]);
+      if (width === 393) assert.ok(Math.abs(current[1] - mark[1]) <= 2);
+      const viewport = await body.boundingBox();
+      assert.ok(viewport.width >= width - 2 && viewport.height > 20);
+      for (const control of [
+        back,
+        editor,
+        page.locator('button[class*="chat-input-send"]'),
+        page
+          .locator('[class*="chat-input-panel"] [class*="chat-input-actions"]')
+          .first(),
+      ]) {
+        const box = await control.boundingBox();
+        assert.ok(box && box.y >= 0 && box.y + box.height <= height + 1);
+        assert.ok(box.x >= 0 && box.x + box.width <= width + 1);
+      }
+    }
+    // Simulate Chrome moving the visual viewport while the layout viewport
+    // stays in landscape. A real Android IME still requires a device test.
+    await page.evaluate(() => {
+      Object.defineProperties(visualViewport, {
+        height: { configurable: true, value: 160 },
+        offsetTop: { configurable: true, value: 40 },
+      });
+      visualViewport.dispatchEvent(new Event("resize"));
+      visualViewport.dispatchEvent(new Event("scroll"));
+    });
+    await page.locator("[data-nc-shallow]").waitFor();
+    assert.ok((await back.boundingBox()).y >= 40);
+    const keyboardInput = await editor.boundingBox();
+    assert.ok(keyboardInput.y + keyboardInput.height <= 200);
+    await page.evaluate(() => {
+      delete visualViewport.height;
+      delete visualViewport.offsetTop;
+      visualViewport.dispatchEvent(new Event("resize"));
+    });
+    await page.locator("[data-nc-shallow]").waitFor({ state: "detached" });
+    console.log("PASS portrait, landscape and short touch viewports");
+    await list();
+    await page.getByRole("button", { name: "关闭", exact: true }).tap();
+    await page.waitForURL("**/#/chat");
+    assert.equal(await editor.inputValue(), "draft-weak");
+    await list();
     await touch("two");
     assert.equal(await editor.inputValue(), "");
+    await list();
     await touch("one");
     assert.equal(await editor.inputValue(), "draft-weak");
     status = 200;

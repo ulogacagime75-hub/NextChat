@@ -105,31 +105,105 @@
   display: none;
 }
 
-@media only screen and (max-width: 600px) {
-  .container {
-    min-height: unset;
-    min-width: unset;
-    max-height: unset;
-    min-width: unset;
-    border: 0;
-    border-radius: 0;
+.sidebar-status {
+  display: contents;
+}
+
+// One decision drives navigation, side panel, available width and controls.
+// The keyboard changes the visible height without remounting the chat.
+.container[data-nc-layout="single"] {
+  --sidebar-width: 0px;
+  --window-width: var(--visible-width, 100vw);
+  --window-content-width: 100%;
+  --message-max-width: 100%;
+  position: fixed;
+  left: 0;
+  top: var(--visible-top, 0px);
+  width: var(--window-width);
+  height: 100%;
+  height: var(--visible-height, 100dvh);
+  min-height: 0;
+  min-width: 0;
+  max-height: none;
+  max-width: none;
+  border: 0;
+  border-radius: 0;
+
+  .window-content {
+    box-sizing: border-box;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   }
 
   .sidebar {
     position: absolute;
-    left: -100%;
+    inset: 0;
+    width: 100%;
     z-index: 1000;
-    height: var(--full-height);
-    transition: all ease 0.3s;
+    padding: calc(var(--gap, 20px) + env(safe-area-inset-top, 0px))
+      calc(var(--gutter, 20px) + env(safe-area-inset-right, 0px))
+      calc(var(--gap, 20px) + env(safe-area-inset-bottom, 0px))
+      calc(var(--gutter, 20px) + env(safe-area-inset-left, 0px));
+    transition: none;
     box-shadow: none;
   }
 
-  .sidebar-show {
-    left: 0;
+  // A top-layer dialog opened in split view can outlive a resize. Do not
+  // pass pointer-events:none down to it or override the account gate.
+  .sidebar:not(.sidebar-show) {
+    visibility: hidden;
+    &:has(dialog[open]) {
+      visibility: inherit;
+    }
+  }
+
+  .sidebar-drag {
+    display: none;
+  }
+
+  .sidebar-header-bar .mobile {
+    margin-inline-end: 10px;
   }
 
   .mobile {
     display: block;
+  }
+
+  &[data-nc-compact] {
+    --gap: 4px;
+    --gutter: 12px;
+    .sidebar-header {
+      display: none;
+    }
+    .sidebar-header-bar {
+      margin-bottom: 5px;
+    }
+    .sidebar-tail {
+      padding-top: 5px;
+    }
+    .sidebar button:global(.clickable) {
+      padding: 10px;
+    }
+    @media (min-width: 540px) {
+      .sidebar-status {
+        display: grid;
+        grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+        column-gap: 10px;
+      }
+    }
+  }
+
+  &[data-nc-shallow] {
+    .sidebar {
+      overflow-y: auto;
+    }
+    .sidebar > * {
+      flex-shrink: 0;
+    }
+    .sidebar-body {
+      flex-basis: auto;
+      overflow: visible;
+    }
   }
 }
 

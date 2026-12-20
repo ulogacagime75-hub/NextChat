@@ -306,10 +306,9 @@
   }
 }
 
-@media only screen and (max-width: 600px) {
-  .chat-body-title {
-    text-align: center;
-  }
+:global([data-nc-layout="single"]) .chat-body-title {
+  text-align: center;
+  min-width: 0;
 }
 
 .chat-message {
@@ -817,6 +816,76 @@
     transition: all ease 0.3s;
     &-show {
       transform: translateX(0);
+    }
+  }
+}
+
+// Phone landscape and the shorter keyboard viewport. Keep the reader and
+// textarea mounted, and let the toolbar scroll without wrapping the composer.
+:global([data-nc-compact]) .chat {
+  :global(.window-header) {
+    padding: 3px 12px;
+    flex: none;
+    button {
+      padding: 10px;
+    }
+  }
+  :global(.window-header-main-title) {
+    font-size: 16px;
+  }
+  :global(.window-header-sub-title) {
+    font-size: 12px;
+  }
+  .chat-main {
+    min-height: 0;
+  }
+  .chat-body {
+    padding: 6px 12px 12px;
+  }
+  .chat-input-panel {
+    padding: 4px 12px;
+    .chat-input-actions {
+      overflow-x: auto;
+      flex-wrap: nowrap;
+      align-items: center;
+      .chat-input-action {
+        flex-shrink: 0;
+        margin-bottom: 4px;
+        padding: 7px 12px;
+      }
+    }
+  }
+  .chat-input-panel-inner {
+    position: relative;
+    min-width: 0;
+  }
+  .chat-input {
+    padding-block: 5px;
+    min-height: 42px;
+    max-height: clamp(42px, calc(var(--visible-height) * 0.23), 96px);
+  }
+  .chat-input-send {
+    right: 4px;
+    bottom: 4px;
+    padding: 9px;
+  }
+  .prompt-hints {
+    max-height: calc(var(--visible-height) * 0.25);
+  }
+}
+
+@media (min-width: 480px) {
+  :global([data-nc-shallow]) .chat .chat-input-panel {
+    display: flex;
+    flex-direction: row;
+    gap: 10px;
+    .chat-input-actions {
+      flex: 0 0 42%;
+    }
+    .prompt-hints {
+      position: absolute;
+      inset-inline: 0;
+      bottom: 100%;
     }
   }
 }

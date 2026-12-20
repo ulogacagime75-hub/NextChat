@@ -2,7 +2,8 @@
 
 require("../polyfill");
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useMobileViewport } from "./use-mobile-screen";
 import styles from "./home.module.scss";
 
 import BotIcon from "../icons/nextchat-bot.svg";
@@ -136,9 +137,9 @@ function ChatLoading() {
   return delayed ? <Recovery /> : <Loading />;
 }
 
-export function WindowContent(props: { children: React.ReactNode }) {
+export function WindowContent(props: { children: React.ReactNode; inert?: boolean }) {
   return (
-    <div className={styles["window-content"]} id={SlotID.AppBody}>
+    <div className={styles["window-content"]} id={SlotID.AppBody} inert={props.inert}>
       {props?.children}
     </div>
   );
@@ -155,6 +156,8 @@ function Screen() {
   const isSdNew = location.pathname === Path.SdNew;
 
   const isMobileScreen = useMobileScreen();
+  const container = useRef<HTMLDivElement>(null);
+  useMobileViewport(container, isMobileScreen && !isArtifact);
   const shouldTightBorder =
     getClientConfig()?.isApp || (config.tightBorder && !isMobileScreen);
 
@@ -177,7 +180,7 @@ function Screen() {
             [styles["sidebar-show"]]: isHome,
           })}
         />
-        <WindowContent>
+        <WindowContent inert={isMobileScreen && isHome}>
           <RouteMonitor page={isHome?"list":location.pathname===Path.Chat?"chat":"other"}/>
           <ErrorBoundary key={isHome||location.pathname===Path.Chat?"reader":location.pathname}>
           <Routes>
@@ -199,6 +202,8 @@ function Screen() {
 
   return (
     <div
+      ref={container}
+      data-nc-layout={isMobileScreen ? "single" : "split"}
       className={clsx(styles.container, {
         [styles["tight-container"]]: shouldTightBorder,
         [styles["rtl-screen"]]: getLang() === "ar",

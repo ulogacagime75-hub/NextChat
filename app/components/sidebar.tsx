@@ -14,6 +14,7 @@ import DeleteIcon from "../icons/delete.svg";
 import MaskIcon from "../icons/mask.svg";
 import McpIcon from "../icons/mcp.svg";
 import DragIcon from "../icons/drag.svg";
+import CloseIcon from "../icons/close.svg";
 import DiscoveryIcon from "../icons/discovery.svg";
 
 import Locale from "../locales";
@@ -131,6 +132,9 @@ export function useDragSideBar() {
   };
 
   const isMobileScreen = useMobileScreen();
+  useEffect(() => {
+    if (isMobileScreen) resize.current?.abort();
+  }, [isMobileScreen]);
   const shouldNarrow =
     !isMobileScreen && config.sidebarWidth < MIN_SIDEBAR_WIDTH;
 
@@ -138,9 +142,11 @@ export function useDragSideBar() {
     const barWidth = shouldNarrow
       ? NARROW_SIDEBAR_WIDTH
       : limit(config.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH);
-    const sideBarWidth = isMobileScreen ? "100vw" : `${barWidth}px`;
-    document.documentElement.style.setProperty("--sidebar-width", sideBarWidth);
-  }, [config.sidebarWidth, isMobileScreen, shouldNarrow]);
+    document.documentElement.style.setProperty(
+      "--sidebar-width",
+      `${barWidth}px`,
+    );
+  }, [config.sidebarWidth, shouldNarrow]);
 
   return {
     onDragStart,
@@ -174,7 +180,7 @@ export function SideBarContainer(props: {
       {children}
       <div
         className={styles["sidebar-drag"]}
-        onPointerDown={(e) => onDragStart(e as any)}
+        onPointerDown={(e) => !isMobileScreen && onDragStart(e as any)}
       >
         <DragIcon />
       </div>
@@ -270,6 +276,14 @@ export function SideBar(props: { className?: string }) {
         shouldNarrow={shouldNarrow}
       >
         <div className={styles["sidebar-header-bar"]}>
+          <div className={styles.mobile}>
+            <IconButton
+              icon={<CloseIcon />}
+              aria={Locale.UI.Close}
+              onClick={() => navigate(Path.Chat)}
+              shadow
+            />
+          </div>
           <IconButton
             icon={<MaskIcon />}
             text={shouldNarrow ? undefined : Locale.Mask.Name}
@@ -319,8 +333,10 @@ export function SideBar(props: { className?: string }) {
           />
         )}
       </SideBarHeader>
-      <AccountControls narrow={shouldNarrow} />
-      <CloudControls narrow={shouldNarrow} />
+      <div className={styles["sidebar-status"]}>
+        <AccountControls narrow={shouldNarrow} />
+        <CloudControls narrow={shouldNarrow} />
+      </div>
       <SideBarBody
         onClick={(e) => {
           if (e.target === e.currentTarget) {

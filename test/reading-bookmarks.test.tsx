@@ -129,6 +129,31 @@ test("resume restores a suspended cursor and bottom intent but never follows the
   expect(body.scrollTop).toBeGreaterThanOrEqual(4080);
 });
 
+test("rotation follows a rewrapped block until the first touch, without changing the saved format", () => {
+  const { body, unmount } = mount("rotated");
+  const block = body.querySelector<HTMLElement>("[data-block-offset]")!;
+  let height = 600;
+  block.getBoundingClientRect = () =>
+    ({
+      top: 150 - body.scrollTop,
+      bottom: 150 + height - body.scrollTop,
+      height,
+    }) as DOMRect;
+  body.scrollTop = 350;
+  fireEvent(body, new Event("nc-reader-reflow"));
+  height = 240;
+  fireEvent.animationEnd(body);
+  expect(body.scrollTop).toBe(230);
+  fireEvent.touchStart(body);
+  body.scrollTop = 270;
+  fireEvent.animationEnd(body);
+  expect(body.scrollTop).toBe(270);
+  unmount();
+  const saved = JSON.parse(viewStorage()!.read("position:rotated")!);
+  expect(saved.delta).toBe(-120);
+  expect(saved).not.toHaveProperty("reflowFraction");
+});
+
 test("history restores by message ID across large inserts or falls back after deletion", () => {
   const messages = Array.from({ length: 15000 }, (_, i) => ({ id: "m" + i }));
   const mark = { id: "m75", top: 720, bottom: false, start: 65 };

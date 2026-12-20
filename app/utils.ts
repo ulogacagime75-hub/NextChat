@@ -153,12 +153,7 @@ export function useWindowSize() {
   return size;
 }
 
-export const MOBILE_MAX_WIDTH = 600;
-export function useMobileScreen() {
-  const { width } = useWindowSize();
-
-  return width <= MOBILE_MAX_WIDTH;
-}
+export { MOBILE_MAX_WIDTH, useMobileScreen } from "./components/use-mobile-screen";
 
 export function isFirefox() {
   return (

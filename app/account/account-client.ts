@@ -1,5 +1,6 @@
 import { TemporaryFailure, retryAfter } from "./resume";
 import { CHANGE_KEY } from "./vault";
+import { traceUI } from "./ui-trace";
 
 export const epoch = () => localStorage.getItem(CHANGE_KEY);
 export function publish(kind: "active" | "locked", pendingLogout?: string) {
@@ -27,15 +28,56 @@ export function publish(kind: "active" | "locked", pendingLogout?: string) {
 export function validTag(tag: unknown): tag is string {
   return typeof tag === "string" && /^[0-9a-f]{64}$/.test(tag);
 }
-export class AccessPage extends Error {}
+export class AccessPage extends Error {
+  constructor(readonly kind: "denied" | "redirect" | "html") {
+    super("Site access not verified");
+  }
+}
+
+// A private-host challenge can arrive in place of an account or sync
+// response. Never follow a redirect with a POST, read a challenge page as
+// JSON, or infer credential expiry from an untyped 401.
+export function siteResponse(res: Response): AccessPage | undefined {
+  const mime = res.headers
+    ?.get("content-type")
+    ?.split(";")[0]
+    .trim()
+    .toLowerCase();
+  if (
+    res.type === "opaqueredirect" ||
+    (res.status >= 300 && res.status < 400)
+  ) {
+    traceUI("site-redirect");
+    return new AccessPage("redirect");
+  }
+  if (
+    (res.status === 401 || res.status === 403) &&
+    mime !== "application/json"
+  ) {
+    traceUI("site-denied");
+    return new AccessPage("denied");
+  }
+  if (res.ok && (mime === "text/html" || mime === "application/xhtml+xml")) {
+    traceUI("site-html");
+    return new AccessPage("html");
+  }
+}
 
 function connectionFailure(error: unknown): never {
   if (
     error instanceof TypeError ||
     ((error instanceof Error || error instanceof DOMException) &&
       (error.name === "TimeoutError" || error.name === "AbortError"))
-  )
+  ) {
+    traceUI(
+      error instanceof TypeError
+        ? "transport"
+        : error.name === "AbortError"
+        ? "abort"
+        : "timeout",
+    );
     throw new TemporaryFailure();
+  }
   throw error;
 }
 
@@ -45,7 +87,10 @@ export async function request(
 ) {
   const validation = action === "session" || action === "check";
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 25000);
+  const timer = setTimeout(
+    () => controller.abort(new DOMException("Timed out", "TimeoutError")),
+    25000,
+  );
   try {
     const res = await fetch("/api/account", {
       method: "POST",
@@ -59,12 +104,10 @@ export async function request(
       body: JSON.stringify({ action, ...fields }),
       signal: controller.signal,
     }).catch(validation ? connectionFailure : undefined);
-    if (
-      res.type === "opaqueredirect" ||
-      (res.status >= 300 && res.status < 400)
-    )
-      throw new AccessPage();
+    const challenge = siteResponse(res);
+    if (challenge) throw challenge;
     if (res.status === 429) {
+      traceUI("throttled");
       if (validation)
         throw new TemporaryFailure(retryAfter(res.headers?.get("retry-after")));
       return { res, data: {} };
@@ -82,16 +125,9 @@ export async function request(
         const data = await res.json().catch(() => null);
         if (data?.unconfigured) return { res, data };
       }
+      traceUI("gateway");
       throw new TemporaryFailure();
     }
-    if (
-      (res.status === 401 || res.status === 403) &&
-      !res.headers
-        ?.get("content-type")
-        ?.toLowerCase()
-        .startsWith("application/json")
-    )
-      throw new AccessPage();
     // Never retry submitted credentials or interpret a malformed body as
     // a grant. A connection drop during a successful body read is transient.
     const data = await res

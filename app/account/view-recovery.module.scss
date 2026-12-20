@@ -1,0 +1,32 @@
+.recovery {
+  position: fixed;
+  inset-inline: 12px;
+  top: max(12px, env(safe-area-inset-top));
+  margin: auto;
+  z-index: 1050;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px;
+  width: fit-content;
+  background: var(--white);
+  color: var(--black);
+  border: var(--border-in-light);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
+  a,
+  button {
+    font: inherit;
+    color: var(--primary);
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    padding: 10px;
+    text-decoration: underline;
+  }
+}

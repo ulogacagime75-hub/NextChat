@@ -166,8 +166,8 @@
   }
 }
 
-// The body stays invisible and inert, including portals. Only this fixed,
-// non-interactive message on the root can be painted before verification.
+// Body remains inert and transparent. An overdue recovery may also show
+// a non-private action in the modal top layer.
 .checking::after {
   content: attr(data-nc-status);
   visibility: visible;
@@ -182,11 +182,37 @@
     sans-serif;
   z-index: 2147483647;
 }
-.checking :global(dialog[open]),
+.checking :global(dialog[open]):not(.recovery),
 .checking :global(dialog[open])::backdrop {
   visibility: hidden !important;
   opacity: 0 !important;
   pointer-events: none;
+}
+.recovery {
+  visibility: visible;
+  box-sizing: border-box;
+  width: min(360px, calc(100vw - 32px));
+  max-height: 90dvh;
+  border: 1px solid #d9e6e2;
+  border-radius: 18px;
+  background: white;
+  color: #183d39;
+  padding: 20px;
+  font:
+    16px/1.55 system-ui,
+    sans-serif;
+  button {
+    display: block;
+    width: 100%;
+    font: inherit;
+    padding: 10px;
+    margin-top: 16px;
+    cursor: pointer;
+    color: white;
+    background: #12665b;
+    border: 0;
+    border-radius: 11px;
+  }
 }
 
 .narrow {

@@ -3,6 +3,22 @@
 const codes = [
   "boot",
   "discarded",
+  "freeze",
+  "resume",
+  "guard",
+  "site-redirect",
+  "site-denied",
+  "site-html",
+  "site-retry",
+  "site-ok",
+  "sync-wake",
+  "sync-ok",
+  "sync-delay",
+  "abort",
+  "timeout",
+  "transport",
+  "throttled",
+  "gateway",
   "hide",
   "visible",
   "cached",
@@ -150,6 +166,8 @@ export function observeUI() {
   listen(document, "visibilitychange", () =>
     traceUI(document.hidden ? "hide" : "visible"),
   );
+  listen(document, "freeze", () => traceUI("freeze"));
+  listen(document, "resume", () => traceUI("resume"));
   for (const [name, code] of Object.entries({
     touchstart: "touch",
     touchend: "release",

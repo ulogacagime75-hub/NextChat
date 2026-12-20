@@ -18,9 +18,10 @@ import {
   serial,
   validTag,
 } from "./account-client";
-import { liveSession, reveal } from "./live-session";
+import { liveSession, reveal, siteFailure } from "./live-session";
 import { afterLogin, type LockDelay } from "./privacy-lock";
 import { clearTrace } from "./ui-trace";
+import { TracePanel } from "./trace-panel";
 import styles from "./gate.module.scss";
 
 type Mode = "loading" | "login" | "recover" | "reset" | "blocked" | "expired";
@@ -48,9 +49,16 @@ export function AccountGate({
   const [minutes, setMinutes] = useState<LockDelay>(null);
   const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
+  const [slowBoot, setSlowBoot] = useState(false);
   const leaving = useRef(false);
   const ownLogout = useRef<string | undefined>(undefined);
   const controller = useRef<ReturnType<typeof liveSession> | null>(null);
+  useEffect(() => {
+    if (mode !== "loading" || Home) return;
+    // Only cold startup. Never reload a live chat on a timer.
+    const timer = setTimeout(() => setSlowBoot(true), 25000);
+    return () => clearTimeout(timer);
+  }, [mode, Home]);
   useLayoutEffect(() => {
     // Only uncover the safe replacement after React unmounted the old tree.
     if (!Home && (mode === "login" || mode === "blocked" || mode === "expired"))
@@ -247,7 +255,7 @@ export function AccountGate({
     } catch (error) {
       setInfo(
         error instanceof AccessPage
-          ? "站点访问验证可能已过期，请刷新页面后重试。"
+          ? "未能确认站点访问权限。请刷新页面完成站点验证后，再手动提交。"
           : "暂时无法连接，请检查网络及浏览器权限。",
       );
     } finally {
@@ -273,9 +281,10 @@ export function AccountGate({
         <Home />
       </AccountContext.Provider>
     );
+  const needsSiteAccess = mode === "blocked" && info === siteFailure;
   const title = {
     loading: "正在验证身份",
-    blocked: "私人空间已锁定",
+    blocked: needsSiteAccess ? "请验证站点访问权限" : "私人空间已锁定",
     expired: "私人空间已锁定",
     login: "登录 NextChat",
     recover: "找回密码",
@@ -289,10 +298,21 @@ export function AccountGate({
         </div>
         <h1>{title}</h1>
         {mode === "loading" && info && <p role="status">{info}</p>}
+        {mode === "loading" && slowBoot && (
+          <>
+            <p>连接时间较长。可以等待自动恢复，或重新打开本站验证访问权限。</p>
+            <button onClick={() => window.location.reload()}>重新检查</button>
+          </>
+        )}
         {mode === "login" && <p>仅限受邀账号。支持 QQ 邮箱。</p>}
         {mode === "blocked" || mode === "expired" ? (
           <>
             <p role="alert">{info}</p>
+            {needsSiteAccess && (
+              <p>
+                点击“重新检查”打开本站。若出现站点验证页，请先完成验证。无需退出账号或清除浏览器数据。
+              </p>
+            )}
             <button
               onClick={() => {
                 window.location.reload();
@@ -303,6 +323,7 @@ export function AccountGate({
             <button className={styles.link} onClick={logout}>
               退出登录
             </button>
+            <TracePanel />
           </>
         ) : (
           mode !== "loading" && (

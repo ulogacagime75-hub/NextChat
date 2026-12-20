@@ -234,3 +234,222 @@ test("timer hints allow proactive refresh but cannot spin or extend heartbeat", 
   const date = new Date(Date.now() + 180000);
   expect(retryAfter(date.toUTCString())).toBeGreaterThan(178000);
 });
+
+const resumed = () => {
+  expect(document.body.inert).toBe(false);
+  expect(document.body.style.opacity).toBe("");
+  expect(document.documentElement.style.visibility).toBe("");
+  expect(document.documentElement.dataset.ncStatus).toBeUndefined();
+  expect(document.documentElement.dataset.ncPaused).toBeUndefined();
+};
+const protectedView = () => {
+  expect(document.body.inert).toBe(true);
+  expect(document.body.style.opacity).toBe("0");
+  expect(document.documentElement.style.visibility).toBe("hidden");
+  expect(document.documentElement.dataset.ncPaused).toBe("1");
+};
+const dispatch = (name: string) => window.dispatchEvent(new Event(name));
+const challenge = { status: 401, ok: false } as Response;
+
+test.each(["frame", "timer", "early", "freeze", "cold"])(
+  "recovers without a foreground event via %s",
+  async (scenario) => {
+    hidden = scenario === "cold";
+    start();
+    await tick();
+    if (!hidden) {
+      if (scenario === "freeze") {
+        hidden = true;
+        document.dispatchEvent(new Event("freeze"));
+      } else visibility(true);
+      protectedView();
+    }
+    if (scenario === "timer") await tick(50);
+    if (scenario === "early") {
+      await tick(120_000);
+      document.dispatchEvent(new Event("resume"));
+      dispatch("focus");
+      protectedView();
+    }
+    hidden = false;
+    await tick(scenario === "timer" ? 750 : 30);
+    resumed();
+    expect(remote).toHaveBeenCalledTimes(scenario === "early" ? 2 : 1);
+    expect(ui.open).toHaveBeenCalledTimes(1);
+    expect(unlock).toHaveBeenCalledTimes(1);
+  },
+);
+test("returning without visibility or online events still checks once", async () => {
+  start();
+  await tick();
+  visibility(true);
+  online = false;
+  dispatch("offline");
+  hidden = false;
+  await tick(2000);
+  expect(document.body.inert).toBe(false);
+  expect(document.documentElement.dataset.ncPaused).toBe("1");
+  expect(remote).toHaveBeenCalledTimes(1);
+  online = true;
+  await tick(1000);
+  resumed();
+  expect(remote).toHaveBeenCalledTimes(2);
+  expect(unlock).toHaveBeenCalledTimes(1);
+});
+test("a covered click can restore but cannot reach a private action", async () => {
+  start();
+  await tick();
+  visibility(true);
+  hidden = false;
+  const action = jest.fn();
+  const target = document.createElement("button");
+  target.addEventListener("click", action);
+  document.body.append(target);
+  try {
+    target.click();
+    resumed();
+    expect(action).not.toHaveBeenCalled();
+    target.click();
+    expect(action).toHaveBeenCalledTimes(1);
+  } finally {
+    target.remove();
+  }
+});
+
+test.each(["cold", "check", "sync"])(
+  "site challenge needs a fresh matching server response before revealing %s",
+  async (mode) => {
+    if (mode === "cold") remote.mockResolvedValueOnce(challenge);
+    start();
+    await tick();
+    if (mode === "check") {
+      remote.mockResolvedValueOnce(challenge);
+      dispatch("nc-check-account");
+      await tick();
+    }
+    if (mode === "sync") dispatch("nc-site-access-blocked");
+    if (mode === "cold") expect(unlock).not.toHaveBeenCalled();
+    else protectedView();
+    for (let n = 0; n < 3; ++n) {
+      dispatch("focus");
+      dispatch("online");
+      dispatch("nc-retry-account");
+      dispatch("nc-site-access-blocked");
+      visibility(false);
+    }
+    await tick(990);
+    if (mode !== "cold") protectedView();
+    expect(remote).toHaveBeenCalledTimes(mode === "check" ? 2 : 1);
+    await tick(20);
+    resumed();
+    expect(remote).toHaveBeenCalledTimes(mode === "check" ? 3 : 2);
+    expect(unlock).toHaveBeenCalledTimes(1);
+    expect(ui.open).toHaveBeenCalledTimes(1);
+    expect(lock).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  "denied",
+  "network",
+  "switch",
+  "key",
+  "session",
+  "revoke",
+  "epoch",
+  "fault",
+])("a site challenge cannot resume on %s", async (cause) => {
+  start();
+  await tick();
+  let finish!: (res: Response) => void;
+  remote.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  dispatch("nc-site-access-blocked");
+  await tick(1000);
+  protectedView();
+  if (cause === "epoch") localStorage.setItem("test:recovery", "locked:other");
+  if (cause === "fault") dispatch("test:vault-fault");
+  const next = { ...grant };
+  if (cause === "switch") next.id = "other";
+  if (cause === "key") next.keyTag = "1".repeat(64);
+  if (cause === "session") next.sessionTag = "1".repeat(64);
+  finish(
+    cause === "denied"
+      ? challenge
+      : response(
+          cause === "network" ? 503 : cause === "revoke" ? 403 : 200,
+          next,
+        ),
+  );
+  await tick();
+  visibility(false);
+  connect();
+  dispatch("nc-retry-account");
+  await tick(60000);
+  expect(remote).toHaveBeenCalledTimes(2);
+  expect(ui.lock).toHaveBeenCalledTimes(1);
+  expect(lock).toHaveBeenCalledTimes(1);
+  expect(unlock).toHaveBeenCalledTimes(1);
+  protectedView();
+});
+test("a site challenge invalidates a preexisting check and ignores stale success", async () => {
+  start();
+  await tick();
+  let finish!: (res: Response) => void;
+  const pending = () =>
+    new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+  remote.mockImplementationOnce(pending).mockImplementationOnce(pending);
+  dispatch("nc-check-account");
+  await tick();
+  dispatch("nc-site-access-blocked");
+  finish(response());
+  await tick(1001);
+  protectedView();
+  visibility(true);
+  finish(response());
+  await tick();
+  protectedView();
+  expect(remote).toHaveBeenCalledTimes(3);
+  visibility(false);
+  protectedView();
+  await tick();
+  resumed();
+  expect(remote).toHaveBeenCalledTimes(4);
+  expect(ui.open).toHaveBeenCalledTimes(1);
+});
+
+test("weak network retries coalesce wake storms without blocking manual retries", async () => {
+  start();
+  await tick();
+  remote
+    .mockRejectedValueOnce(new TypeError())
+    .mockResolvedValueOnce(response(429));
+  dispatch("nc-check-account");
+  await tick();
+  for (let n = 0; n < 4; ++n) {
+    visibility(true);
+    visibility(false);
+    connect();
+    await tick(100);
+  }
+  expect(remote).toHaveBeenCalledTimes(2);
+  dispatch("nc-retry-account");
+  await tick();
+  expect(remote).toHaveBeenCalledTimes(3);
+  dispatch("nc-retry-account");
+  visibility(true);
+  visibility(false);
+  connect();
+  await tick(89_990);
+  expect(remote).toHaveBeenCalledTimes(3);
+  expect(document.documentElement.dataset.ncPaused).toBe("1");
+  await tick(20);
+  expect(remote).toHaveBeenCalledTimes(4);
+  resumed();
+});

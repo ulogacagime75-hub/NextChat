@@ -76,6 +76,12 @@ test.each([
   };
   const fetchMock = jest.fn<typeof fetch>(async (_, options) => {
     actions.push(JSON.parse(String(options?.body)).action);
+    if (scenario === "access" && actions.length >= 3)
+      return {
+        ok: false,
+        status: 403,
+        headers: new Headers({ "Content-Type": "text/html" }),
+      } as Response;
     if (actions.length === 3) {
       if (scenario === "serverBusy")
         return { ok: false, status: 502 } as Response;
@@ -98,12 +104,6 @@ test.each([
           json: async () => ({}),
         } as Response;
       if (scenario === "limited") return { ok: false, status: 429 } as Response;
-      if (scenario === "access")
-        return {
-          ok: false,
-          status: 403,
-          headers: new Headers({ "Content-Type": "text/html" }),
-        } as Response;
       if (scenario === "late")
         return new Promise<Response>((resolve) => {
           resolveLate = resolve;
@@ -234,7 +234,11 @@ test.each([
       return;
     }
     expect(
-      await screen.findByText("私人空间已锁定", {}, { timeout: 3000 }),
+      await screen.findByText(
+        scenario === "access" ? "请验证站点访问权限" : "私人空间已锁定",
+        {},
+        { timeout: 3000 },
+      ),
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "重新检查" })).toBeVisible();
     expect(screen.queryByText("fixture workspace")).toBeNull();
@@ -248,10 +252,12 @@ test.each([
       if (scenario === "storage" || scenario === "faultDuringSave")
         expect(screen.getByRole("alert")).toHaveTextContent("本机数据");
       if (scenario === "access")
-        expect(screen.getByRole("alert")).toHaveTextContent("站点访问验证");
+        expect(screen.getByRole("alert")).toHaveTextContent("站点访问权限");
       expect(actions).toEqual(
         scenario === "storage" || scenario === "faultDuringSave"
           ? ["session", "check"]
+          : scenario === "access"
+          ? ["session", "check", "check", "check"]
           : ["session", "check", "check"],
       );
     }

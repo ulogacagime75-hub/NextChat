@@ -3,15 +3,30 @@
 const codes = [
   "boot",
   "discarded",
+  "nav-new",
+  "nav-reload",
+  "nav-history",
+  "paint",
+  "late-paint",
   "freeze",
   "resume",
   "guard",
+  "prompt",
   "site-redirect",
   "site-denied",
   "site-html",
   "site-retry",
   "site-ok",
+  "site-stop",
+  "account-start",
+  "account-check",
+  "account-ok",
+  "account-denied",
+  "account-invalid",
+  "account-busy",
   "sync-wake",
+  "sync-check",
+  "sync-failed",
   "sync-ok",
   "sync-delay",
   "abort",
@@ -33,6 +48,12 @@ const codes = [
   "cancel",
   "drag",
   "click",
+  "back-touch",
+  "back-release",
+  "back-cancel",
+  "back-click",
+  "reader-touch",
+  "reader-scroll",
   "select",
   "navigated",
   "chat",
@@ -41,6 +62,8 @@ const codes = [
   "reader",
   "missing",
   "slow",
+  "stall",
+  "input-lag",
   "blocked",
   "asset",
   "runtime",
@@ -138,6 +161,17 @@ export function observeUI() {
       ? "discarded"
       : "boot",
   );
+  try {
+    // Inspect only the enum. A navigation entry also contains a private URL.
+    const [nav] = performance.getEntriesByType(
+      "navigation",
+    ) as PerformanceNavigationTiming[];
+    if (nav?.type === "reload") traceUI("nav-reload");
+    if (nav?.type === "back_forward") traceUI("nav-history");
+    if (nav?.type === "navigate") traceUI("nav-new");
+  } catch {
+    /* Older engines may not implement navigation timing. */
+  }
   for (const [name, code] of Object.entries({
     pagehide: "hide",
     online: "online",
@@ -168,18 +202,36 @@ export function observeUI() {
   );
   listen(document, "freeze", () => traceUI("freeze"));
   listen(document, "resume", () => traceUI("resume"));
-  for (const [name, code] of Object.entries({
-    touchstart: "touch",
-    touchend: "release",
-    touchcancel: "cancel",
-    click: "click",
+  // Collapse bursts. Don't write to storage on every scrolling frame, and
+  // don't let a single slow interaction evict the preceding wake evidence.
+  const lastSample = new Map<Code, number>();
+  const sample = (code: Code) => {
+    const now = performance.now();
+    if (now - (lastSample.get(code) ?? -Infinity) < 2000) return;
+    lastSample.set(code, now);
+    traceUI(code);
+  };
+  listen(document, "scroll", (event) => {
+    if (
+      event.target instanceof Element &&
+      event.target.hasAttribute("data-nc-reader")
+    )
+      sample("reader-scroll");
+  });
+  for (const [name, [code, back]] of Object.entries({
+    touchstart: ["touch", "back-touch"],
+    touchend: ["release", "back-release"],
+    touchcancel: ["cancel", "back-cancel"],
+    click: ["click", "back-click"],
   } as const)) {
     listen(document, name, (e) => {
-      if (
-        !(e.target instanceof Element) ||
-        !e.target.closest("[data-rfd-draggable-id]")
-      )
+      if (!(e.target instanceof Element)) return;
+      if (e.target.closest("[data-nc-back]")) return traceUI(back);
+      if (!e.target.closest("[data-rfd-draggable-id]")) {
+        if (name === "touchstart" && e.target.closest("[data-nc-reader]"))
+          sample("reader-touch");
         return;
+      }
       traceUI(code);
       if (name === "touchend")
         queueMicrotask(() => {
@@ -187,22 +239,43 @@ export function observeUI() {
         });
     });
   }
-  let obs: PerformanceObserver | undefined;
-  try {
-    if (
-      typeof PerformanceObserver !== "undefined" &&
-      PerformanceObserver.supportedEntryTypes?.includes("longtask")
-    ) {
-      obs = new PerformanceObserver((list) => {
-        if (list.getEntries().some((e) => e.duration >= 200)) traceUI("slow");
+  // Only paint can be buffered. Never carry prior interaction samples into
+  // a new observer, or persist event names, targets, attribution or timings.
+  for (const type of ["paint", "longtask", "event"]) {
+    try {
+      if (!PerformanceObserver.supportedEntryTypes?.includes(type)) continue;
+      const obs = new PerformanceObserver((list) => {
+        const entries = list.getEntries();
+        if (type === "paint") {
+          const paint = entries.find(
+            (e) => e.name === "first-contentful-paint",
+          );
+          if (paint) traceUI(paint.startTime >= 3500 ? "late-paint" : "paint");
+        } else if (type === "longtask") {
+          if (entries.some((e) => e.duration >= 1000)) sample("stall");
+          else if (entries.some((e) => e.duration >= 200)) sample("slow");
+        } else if (
+          entries.some(
+            (e) =>
+              e.duration >= 200 &&
+              [
+                "pointerdown",
+                "pointerup",
+                "click",
+                "touchstart",
+                "touchend",
+              ].includes(e.name),
+          )
+        )
+          sample("input-lag");
       });
-      obs.observe({ entryTypes: ["longtask"] });
+      obs.observe({ type, buffered: type === "paint" });
+      remove.push(() => obs.disconnect());
+    } catch {
+      /* Optional, and support differs by entry type on mobile. */
     }
-  } catch {
-    /* Optional on mobile. */
   }
   return () => {
     remove.forEach((fn) => fn());
-    obs?.disconnect();
   };
 }

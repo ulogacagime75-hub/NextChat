@@ -3,6 +3,7 @@ import { CHANGE_KEY, LOCK_EVENT, lock, unlock } from "./vault";
 import { activatePrivateUI, discardPrivateUI } from "./private-ui";
 import {
   AccessPage,
+  InterruptedCheck,
   epoch,
   publish,
   request,
@@ -65,7 +66,7 @@ function concealed() {
     root.classList.contains(styles.checking)
   );
 }
-function conceal(status = "私人空间") {
+function conceal(status = document.hidden ? "私人空间" : "正在恢复私人空间…") {
   const root = document.documentElement;
   root.classList.add(styles.checking);
   root.dataset.ncStatus = status;
@@ -108,6 +109,7 @@ export function liveSession(ui: Handlers) {
   let checking = false;
   let mustCheck = false;
   let sitePending = false;
+  let siteInterrupted = false;
   let failures = 0;
   let notBefore = 0;
   let networkRetry = 0;
@@ -126,14 +128,21 @@ export function liveSession(ui: Handlers) {
     () => !document.hidden && navigator.onLine,
     reconnect,
   );
-  const prompt = recoveryPrompt(() => {
-    if (retired) return;
-    if (document.hidden || sitePending)
-      return fail(
-        sitePending ? siteFailure : "无法确认页面已恢复，请重新检查。",
-      );
-    restore();
-  });
+  const prompt = recoveryPrompt(
+    () => {
+      if (retired) return;
+      if (document.hidden || sitePending)
+        return fail(
+          sitePending ? siteFailure : "无法确认页面已恢复，请重新检查。",
+        );
+      restore();
+    },
+    () => {
+      if (retired || !proof || document.hidden || sitePending) return;
+      traceUI("guard");
+      restore();
+    },
+  );
 
   function retire() {
     if (retired) return;
@@ -158,7 +167,14 @@ export function liveSession(ui: Handlers) {
     if (retired) return;
     retire();
     if (login || message === changed || message === revoked) clearTrace();
+    if (message === siteFailure) traceUI("site-stop");
     ui.lock(message, login, expired);
+  }
+  function rejectAccount(reason: "account-denied" | "account-invalid") {
+    if (retired) return;
+    fail(revoked);
+    // Retire and discard the previous trace before retaining only a class.
+    traceUI(reason);
   }
   function privateLock() {
     if (retired) return;
@@ -232,6 +248,8 @@ export function liveSession(ui: Handlers) {
     if (retired || !proof || prompt.owns(event)) return;
     const covered = concealed() || sitePending;
     if (covered || document.hidden || !localAllowed()) {
+      if (event.type === "pointerdown" || event.type === "click")
+        traceUI("blocked");
       // A gesture aimed at the old cover must not become a click on the
       // freshly revealed chat, in particular a send or delete operation.
       event.stopImmediatePropagation();
@@ -278,7 +296,8 @@ export function liveSession(ui: Handlers) {
     if (retired) return;
     pauseCloud();
     mustCheck = true;
-    if (error.cooldown) notBefore = Date.now() + error.cooldown;
+    if (error.cooldown)
+      notBefore = Math.max(notBefore, Date.now() + error.cooldown);
     if (!navigator.onLine) {
       ui.waiting(proof ? offline : "当前离线。联网后会自动验证账号。");
       connected.wait();
@@ -286,7 +305,7 @@ export function liveSession(ui: Handlers) {
     }
     ui.waiting(
       error.cooldown
-        ? "验证请求过于频繁，稍后自动重试。"
+        ? "服务暂时繁忙或请求过于频繁，稍后自动重试。"
         : proof
         ? "网络暂不可用，已保留本地访问。正在自动重试。"
         : "暂时无法连接认证服务，正在自动重试。",
@@ -302,9 +321,14 @@ export function liveSession(ui: Handlers) {
   // Keep the private tree inaccessible, invalidate any already running check
   // and allow one new, server-authenticated check. Never replay a cloud write
   // or a password submission. A repeated challenge is a hard stop.
-  function siteBlocked() {
-    if (retired || sitePending) return;
+  function siteBlocked(cooldown = 0) {
+    if (retired) return;
+    // An in-flight account response may carry a longer server deadline
+    // after sync already triggered this gate. Coalesce checks, not limits.
+    if (cooldown) notBefore = Math.max(notBefore, Date.now() + cooldown);
+    if (sitePending) return;
     sitePending = true;
+    siteInterrupted = false;
     mustCheck = true;
     networkRetry = 0;
     interval++;
@@ -350,6 +374,8 @@ export function liveSession(ui: Handlers) {
         if (stamp !== epoch()) return fail(changed);
         if (lockDue(policy, stamp, false)) return privateLock();
         if (siteRetry) traceUI("site-retry");
+        const trace = !proof || !!document.documentElement.dataset.ncPaused;
+        if (trace) traceUI(proof ? "account-check" : "account-start");
         const { res, data } = await (proof
           ? request("check", { sessionTag: proof.sessionTag })
           : request("session"));
@@ -362,7 +388,12 @@ export function liveSession(ui: Handlers) {
           clearTrace();
           return fail("测试站尚未完成身份配置，聊天数据已锁定。");
         }
-        if (!res.ok || res.status !== 200) return fail(revoked);
+        if (!res.ok || res.status !== 200)
+          return rejectAccount(
+            res.status === 401 || res.status === 403
+              ? "account-denied"
+              : "account-invalid",
+          );
         const { id, sessionTag, keyTag, accessExpiresAt } = data;
         if (
           typeof id !== "string" ||
@@ -370,14 +401,14 @@ export function liveSession(ui: Handlers) {
           !validTag(sessionTag) ||
           !validTag(keyTag)
         )
-          return fail(revoked);
+          return rejectAccount("account-invalid");
         if (
           proof &&
           (id !== proof.id ||
             sessionTag !== proof.sessionTag ||
             keyTag !== proof.keyTag)
         )
-          return fail(revoked);
+          return rejectAccount("account-invalid");
         // A valid but superseded challenge response cannot clear the gate.
         // Wait for ordinary foreground verification in the current interval.
         if (cycle !== interval) return;
@@ -399,6 +430,7 @@ export function liveSession(ui: Handlers) {
             if (!navigator.onLine) connected.wait();
             return;
           }
+          if (lockDue(policy, stamp, false)) return privateLock();
           if (policy?.minutes === 0) consumeHandoff();
           unlock(data);
         } else if (!localAllowed()) return;
@@ -414,6 +446,7 @@ export function liveSession(ui: Handlers) {
         notBefore = 0;
         networkRetry = 0;
         mustCheck = false;
+        if (trace) traceUI("account-ok");
         if (siteRetry) {
           sitePending = false;
           traceUI("site-ok");
@@ -426,11 +459,27 @@ export function liveSession(ui: Handlers) {
       });
     } catch (error) {
       if (retired) return;
-      if (siteRetry) return fail(siteFailure);
-      if (error instanceof AccessPage) return siteBlocked();
+      if (siteRetry) {
+        // One interrupted transport across an offline/suspension boundary
+        // may be replaced. The private tree stays covered throughout. Never
+        // replace a received denial, a gateway error or a rate limit.
+        if (
+          error instanceof InterruptedCheck &&
+          !error.cooldown &&
+          !siteInterrupted &&
+          (cycle !== interval || !navigator.onLine || document.hidden)
+        ) {
+          siteInterrupted = true;
+          networkRetry = Date.now() + 1000;
+          return schedule(1000);
+        }
+        return fail(siteFailure);
+      }
+      if (error instanceof AccessPage) return siteBlocked(error.cooldown);
       if (error instanceof TemporaryFailure) {
         if (cycle === interval || error.cooldown) temporary(error);
       } else {
+        traceUI("account-invalid");
         fail(unavailable);
       }
     } finally {
@@ -456,6 +505,7 @@ export function liveSession(ui: Handlers) {
       activatePrivateUI();
       ui.open(next.Home, email);
     } catch {
+      if (!retired) traceUI("asset");
       fail(unavailable);
     } finally {
       clearTimeout(timeout);
@@ -566,7 +616,9 @@ export function liveSession(ui: Handlers) {
     window.addEventListener("online", reconnect, { signal });
     window.addEventListener("offline", offlineNow, { signal });
     window.addEventListener("nc-check-account", refresh, { signal });
-    window.addEventListener("nc-site-access-blocked", siteBlocked, { signal });
+    window.addEventListener("nc-site-access-blocked", () => siteBlocked(), {
+      signal,
+    });
     window.addEventListener(
       "nc-retry-account",
       () => {
@@ -584,9 +636,13 @@ export function liveSession(ui: Handlers) {
       },
       { signal },
     );
-    window.addEventListener("nc-account-revoked", () => fail(revoked), {
-      signal,
-    });
+    window.addEventListener(
+      "nc-account-revoked",
+      () => rejectAccount("account-denied"),
+      {
+        signal,
+      },
+    );
     window.addEventListener(
       "storage",
       (event) => {

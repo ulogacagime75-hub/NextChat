@@ -1,4 +1,5 @@
 import styles from "./gate.module.scss";
+import { traceUI } from "./ui-trace";
 
 // Only armed while a required signal is missing. A queued frame normally runs
 // just before the first foreground paint. A low-frequency timer covers a
@@ -38,7 +39,7 @@ export function wakeWhen(ready: () => boolean, resume: () => void) {
 
 // A modal in the browser top layer remains operable when body is inert and
 // transparent. Never put account details or a private chat element in it.
-export function recoveryPrompt(recover: () => void) {
+export function recoveryPrompt(recover: () => void, recheck: () => void) {
   let dialog: HTMLDialogElement | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let frame: number | undefined;
@@ -57,6 +58,11 @@ export function recoveryPrompt(recover: () => void) {
       // paints while still reporting hidden, offer a safe manual path.
       frame = requestAnimationFrame(() => {
         frame = undefined;
+        // An earlier frame may have run while still hidden, leaving the
+        // visibility guard on its long background backoff. Give the account
+        // controller a chance to stop this prompt before stealing focus.
+        if (!document.hidden) recheck();
+        if (timer === undefined) return;
         dialog = document.createElement("dialog");
         dialog.className = styles.recovery;
         dialog.setAttribute("aria-label", "恢复私人空间");
@@ -70,6 +76,7 @@ export function recoveryPrompt(recover: () => void) {
         document.body.append(dialog);
         try {
           dialog.showModal();
+          traceUI("prompt");
         } catch {
           // Legacy engines without a modal top layer cannot escape inert.
           stop();

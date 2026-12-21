@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { xchacha20poly1305 } from "@noble/ciphers/chacha";
 
 const { chromium } = createRequire(import.meta.url)("playwright-core");
-const origin = "http://127.0.0.1:35792";
+const origin = process.argv.includes("--baseline")
+  ? "http://127.0.0.1:35793"
+  : "http://127.0.0.1:35792";
 const raw = process.argv.includes("--raw");
 const desktop = process.argv.includes("--desktop");
 const browser = await chromium.launch({
@@ -209,6 +211,14 @@ async function exercise() {
         },
       ],
     }));
+    const switches = process.argv.includes("--switches")
+      ? await import("./reader-switches.mjs")
+      : undefined;
+    switches?.addHistory(store.state.sessions[0], text);
+    const wide = process.argv.includes("--wide")
+      ? await import("./markdown-browser.mjs")
+      : undefined;
+    wide?.addWideMessages(store.state.sessions[0]);
     const nonce = crypto.getRandomValues(new Uint8Array(24));
     await db(
       Buffer.concat([
@@ -218,6 +228,12 @@ async function exercise() {
     );
     await page.reload();
     await reader.waitFor();
+
+    if (switches) {
+      await switches.exerciseSwitches(page);
+      assert.deepEqual([unexpected, errors, violations], [0, 0, 0]);
+      return;
+    }
 
     const touch = async (id) => {
       const btn = page
@@ -258,6 +274,11 @@ async function exercise() {
         ];
       });
     await touch("one");
+    if (wide) {
+      await wide.exerciseWide(page);
+      assert.deepEqual([unexpected, errors, violations], [0, 0, 0]);
+      return;
+    }
     await editor.fill("draft-demo");
     const nav = page.locator('nav[aria-label="长消息翻页"]');
     if (raw) await nav.getByText("原文", { exact: true }).click();

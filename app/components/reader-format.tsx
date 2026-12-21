@@ -1,5 +1,6 @@
 import ReactMarkdown from "react-markdown";
-import { escapeBrackets, markdownPlugins } from "./markdown-plugins";
+import { MarkdownTable } from "./markdown-table";
+import { escapeBrackets, markdownPluginsFor } from "./markdown-plugins";
 import { copyToClipboard } from "../utils";
 import { sourceForPart, type ReaderPart } from "./reader-pages";
 
@@ -24,12 +25,14 @@ export default function ReaderFormat({
 }) {
   const source = sourceForPart(text, part, definitions);
   const code = part.code;
+  const markdown = code ? source : formatMath(source);
   // In a long transcript the preview is entirely passive. In particular
   // fenced HTML/Mermaid is code, and scrolling never requests external images.
   return (
     <ReactMarkdown
-      {...markdownPlugins}
+      {...markdownPluginsFor(markdown)}
       components={{
+        table: MarkdownTable,
         img: ({ alt }) => <span>{alt || "图片"}</span>,
         a: ({ children, href, title }) => (
           <a
@@ -61,7 +64,7 @@ export default function ReaderFormat({
         ),
       }}
     >
-      {code ? source : formatMath(source)}
+      {markdown}
     </ReactMarkdown>
   );
 }

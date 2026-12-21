@@ -98,7 +98,8 @@
   background-color: var(--color-canvas-default);
   font-size: 14px;
   line-height: 1.5;
-  word-wrap: break-word;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .light {
@@ -302,10 +303,54 @@
 .markdown-body table {
   border-spacing: 0;
   border-collapse: collapse;
-  display: block;
-  width: max-content;
+}
+
+// Use one native horizontal scroller per structure. Let vertical swipes
+// continue up to the reader and keep normal text outside the scroller.
+.markdown-body .markdown-table-scroll,
+.markdown-body .math-inline,
+.markdown-body .math-display,
+.markdown-body pre > code {
+  box-sizing: border-box;
   max-width: 100%;
-  overflow: auto;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.markdown-body .markdown-table-scroll table {
+  width: max-content;
+  margin: 0;
+  th,
+  td {
+    max-width: 28em;
+  }
+}
+
+// Keep KaTeX's absolutely positioned accessible MathML inside its own
+// scroll area even after scrolling an equation all the way to the right.
+.markdown-body .math-inline,
+.markdown-body .math-display {
+  position: relative;
+}
+
+.markdown-body .math-inline {
+  display: inline-block;
+  vertical-align: middle;
+  padding-block: 0.12em;
+  white-space: nowrap;
+}
+
+// Center only when the whole equation fits. A centered overflowing line
+// otherwise has an unreachable left end, particularly for wide matrices.
+.markdown-body .math-display > .katex-display {
+  width: max-content;
+  min-width: 100%;
+}
+
+// Equation numbers must travel with the expression without covering its end.
+.markdown-body .katex-display > .katex > .katex-html > .tag {
+  position: static;
+  margin-inline-start: 1em;
 }
 
 .markdown-body td,
@@ -520,6 +565,7 @@
 .markdown-body ul,
 .markdown-body ol,
 .markdown-body dl,
+.markdown-body .markdown-table-scroll,
 .markdown-body table,
 .markdown-body pre,
 .markdown-body details {
@@ -840,6 +886,9 @@
 .markdown-body .highlight pre,
 .markdown-body pre {
   padding: 16px 16px 8px 16px;
+  box-sizing: border-box;
+  max-width: 100%;
+  // Raw export previews have no code child to contain a long token.
   overflow: auto;
   font-size: 85%;
   line-height: 1.45;
@@ -853,7 +902,7 @@
   max-width: 100%;
   padding: 0;
   margin: 0;
-  overflow-x: scroll;
+  overflow-x: auto;
   line-height: inherit;
   word-wrap: normal;
   background-color: transparent;

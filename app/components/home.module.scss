@@ -148,10 +148,20 @@
     box-shadow: none;
   }
 
-  // A top-layer dialog opened in split view can outlive a resize. Do not
-  // pass pointer-events:none down to it or override the account gate.
+  // IconButton's transition:all also animates inherited visibility, leaving
+  // an invisible pane's controls painted and tappable over the reader.
+  .sidebar button:global(.clickable) {
+    transition-property: background-color, border-color, color, box-shadow,
+      opacity, filter, transform;
+  }
+
+  // A top-layer dialog opened in split view can outlive a resize. Never
+  // disable those controls or override the account gate.
   .sidebar:not(.sidebar-show) {
     visibility: hidden;
+    &:not(:has(dialog[open])) {
+      pointer-events: none;
+    }
     &:has(dialog[open]) {
       visibility: inherit;
     }

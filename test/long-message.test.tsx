@@ -34,3 +34,43 @@ test("the chat reader bounds each render, keeps every UTF-16 unit and does not r
   view.rerender(<LongMessage content={"短".repeat(4200)} />);
   expect(text()).toBe("短".repeat(104));
 });
+
+test("a queued intersection from a previous page cannot launch formatting", () => {
+  const previous = Object.getOwnPropertyDescriptor(
+    window,
+    "IntersectionObserver",
+  );
+  const callbacks: Array<
+    (entries: Partial<IntersectionObserverEntry>[]) => void
+  > = [];
+  const remove = jest.fn();
+  const disconnect = jest.fn();
+  Object.defineProperty(window, "IntersectionObserver", {
+    configurable: true,
+    value: class {
+      constructor(callback: (typeof callbacks)[number]) {
+        callbacks.push(callback);
+      }
+      observe() {}
+      unobserve = remove;
+      disconnect = disconnect;
+    },
+  });
+  try {
+    const view = render(
+      <LongMessage content={"## 段落标题\n\n".repeat(3000)} />,
+    );
+    const target = view.container.querySelector("[data-block-offset]")!;
+    fireEvent.click(screen.getByText("下页"));
+    expect(callbacks).toHaveLength(2);
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    callbacks[0]([{ target, isIntersecting: true }]);
+    expect(remove).not.toHaveBeenCalled();
+    view.unmount();
+    expect(disconnect).toHaveBeenCalledTimes(2);
+  } finally {
+    if (previous)
+      Object.defineProperty(window, "IntersectionObserver", previous);
+    else Reflect.deleteProperty(window, "IntersectionObserver");
+  }
+});

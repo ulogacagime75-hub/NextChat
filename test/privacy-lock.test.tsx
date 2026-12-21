@@ -355,3 +355,36 @@ test.each(["quota", "denied"])(
     expect(screen.getByLabelText("密码")).toBeVisible();
   },
 );
+
+test("manual site verification gives feedback and never loops or reloads offline", async () => {
+  const reload = jest.fn();
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    value: { ...window.location, reload },
+  });
+  remote.mockResolvedValue({ ok: false, status: 401 } as Response);
+  render(<AccountGate />);
+  expect(screen.getByRole("heading")).toHaveTextContent("正在验证身份");
+  await tick(1100);
+  expect(screen.getByRole("heading")).toHaveTextContent("请验证站点访问权限");
+  checkLocked();
+  expect(remote).toHaveBeenCalledTimes(2);
+  expect(readTrace()).toMatch(/account-start[\s\S]*site-retry[\s\S]*site-stop/);
+  expect(readTrace()).not.toContain(fixture.id);
+  online = false;
+  const retry = screen.getByRole("button", { name: "重新检查" });
+  fireEvent.click(retry);
+  expect(reload).not.toHaveBeenCalled();
+  expect(screen.getByRole("status")).toHaveTextContent("离线");
+  online = true;
+  fireEvent.click(retry);
+  expect(retry).toBeDisabled();
+  expect(retry).toHaveTextContent("正在重新打开");
+  fireEvent.click(retry);
+  expect(reload).toHaveBeenCalledTimes(1);
+  await tick(25000);
+  expect(retry).toBeEnabled();
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(remote).toHaveBeenCalledTimes(2);
+  checkLocked();
+});

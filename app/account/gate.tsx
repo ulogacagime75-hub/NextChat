@@ -27,6 +27,46 @@ import styles from "./gate.module.scss";
 type Mode = "loading" | "login" | "recover" | "reset" | "blocked" | "expired";
 const pendingMessage = "本机已锁定，服务端退出尚未确认。联网后会自动重试。";
 
+function Recheck() {
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    if (!pending) return;
+    // Feedback for one user-requested navigation, never an auto-reload.
+    // Return control if the browser cancels navigation or goes back.
+    const reset = () => setPending(false);
+    const timer = setTimeout(reset, 25000);
+    window.addEventListener("pageshow", reset);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("pageshow", reset);
+    };
+  }, [pending]);
+  return (
+    <>
+      <button
+        disabled={pending}
+        onClick={() => {
+          if (pending) return;
+          if (!navigator.onLine)
+            return setMessage("当前离线，请联网后重新检查。");
+          setMessage("");
+          setPending(true);
+          try {
+            window.location.reload();
+          } catch {
+            setPending(false);
+            setMessage("无法重新打开本站，请手动刷新页面。");
+          }
+        }}
+      >
+        {pending ? "正在重新打开本站…" : "重新检查"}
+      </button>
+      {message && <p role="status">{message}</p>}
+    </>
+  );
+}
+
 // A pending logout refers only to the old session. The server also checks
 // its opaque tag before revoking credentials. Never replay password submits.
 async function finishLogout(stamp: string, tag?: string) {
@@ -297,11 +337,16 @@ export function AccountGate({
           <span aria-hidden> N </span>NextChat · 私人空间
         </div>
         <h1>{title}</h1>
+        {mode === "loading" && !info && !slowBoot && (
+          <p className={styles.startupHint}>
+            若一直没有进展，请联网后刷新本页。无需清除浏览器数据。
+          </p>
+        )}
         {mode === "loading" && info && <p role="status">{info}</p>}
         {mode === "loading" && slowBoot && (
           <>
             <p>连接时间较长。可以等待自动恢复，或重新打开本站验证访问权限。</p>
-            <button onClick={() => window.location.reload()}>重新检查</button>
+            <Recheck />
           </>
         )}
         {mode === "login" && <p>仅限受邀账号。支持 QQ 邮箱。</p>}
@@ -313,13 +358,7 @@ export function AccountGate({
                 点击“重新检查”打开本站。若出现站点验证页，请先完成验证。无需退出账号或清除浏览器数据。
               </p>
             )}
-            <button
-              onClick={() => {
-                window.location.reload();
-              }}
-            >
-              重新检查
-            </button>
+            <Recheck />
             <button className={styles.link} onClick={logout}>
               退出登录
             </button>

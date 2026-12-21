@@ -29,7 +29,10 @@ export function validTag(tag: unknown): tag is string {
   return typeof tag === "string" && /^[0-9a-f]{64}$/.test(tag);
 }
 export class AccessPage extends Error {
-  constructor(readonly kind: "denied" | "redirect" | "html") {
+  constructor(
+    readonly kind: "denied" | "redirect" | "html",
+    readonly cooldown = 0,
+  ) {
     super("Site access not verified");
   }
 }
@@ -38,6 +41,8 @@ export class AccessPage extends Error {
 // response. Never follow a redirect with a POST, read a challenge page as
 // JSON, or infer credential expiry from an untyped 401.
 export function siteResponse(res: Response): AccessPage | undefined {
+  const retry = res.headers?.get("retry-after");
+  const cooldown = retry ? retryAfter(retry) : 0;
   const mime = res.headers
     ?.get("content-type")
     ?.split(";")[0]
@@ -48,21 +53,22 @@ export function siteResponse(res: Response): AccessPage | undefined {
     (res.status >= 300 && res.status < 400)
   ) {
     traceUI("site-redirect");
-    return new AccessPage("redirect");
+    return new AccessPage("redirect", cooldown);
   }
   if (
     (res.status === 401 || res.status === 403) &&
     mime !== "application/json"
   ) {
     traceUI("site-denied");
-    return new AccessPage("denied");
+    return new AccessPage("denied", cooldown);
   }
   if (res.ok && (mime === "text/html" || mime === "application/xhtml+xml")) {
     traceUI("site-html");
-    return new AccessPage("html");
+    return new AccessPage("html", cooldown);
   }
 }
 
+export class InterruptedCheck extends TemporaryFailure {}
 function connectionFailure(error: unknown): never {
   if (
     error instanceof TypeError ||
@@ -76,7 +82,7 @@ function connectionFailure(error: unknown): never {
         ? "abort"
         : "timeout",
     );
-    throw new TemporaryFailure();
+    throw new InterruptedCheck();
   }
   throw error;
 }
@@ -112,7 +118,7 @@ export async function request(
         throw new TemporaryFailure(retryAfter(res.headers?.get("retry-after")));
       return { res, data: {} };
     }
-    if (validation && [500, 502, 503, 504].includes(res.status)) {
+    if (validation && [408, 499, 500, 502, 503, 504].includes(res.status)) {
       // Never continue an unlocked session if the site explicitly disabled
       // authentication. Network errors and temporary gateway failures differ.
       if (
@@ -125,8 +131,16 @@ export async function request(
         const data = await res.json().catch(() => null);
         if (data?.unconfigured) return { res, data };
       }
+      // A client cancellation is normally visible only to the gateway.
+      // If relayed as HTTP, its (often empty) body is not an auth verdict.
+      const retry = res.headers?.get("retry-after");
+      const cooldown = retry ? retryAfter(retry) : 0;
+      if (res.status === 408 || res.status === 499) {
+        traceUI(res.status === 499 ? "abort" : "timeout");
+        throw new InterruptedCheck(cooldown);
+      }
       traceUI("gateway");
-      throw new TemporaryFailure();
+      throw new TemporaryFailure(cooldown);
     }
     // Never retry submitted credentials or interpret a malformed body as
     // a grant. A connection drop during a successful body read is transient.
@@ -148,6 +162,7 @@ export async function serial<T>(fn: () => Promise<T>): Promise<T> {
     let expired = false;
     const timer = setTimeout(() => {
       expired = true;
+      traceUI("account-busy");
       reject(new TemporaryFailure());
     }, 15000);
     void navigator.locks

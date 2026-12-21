@@ -360,6 +360,7 @@
 }
 
 .chat-message-container {
+  min-width: 0;
   max-width: var(--message-max-width);
   display: flex;
   flex-direction: column;
@@ -435,6 +436,7 @@
 
 .chat-message-item {
   box-sizing: border-box;
+  min-width: 0;
   max-width: 100%;
   margin-top: 10px;
   border-radius: 10px;
@@ -459,32 +461,6 @@
   :global(.markdown-body) {
     [data-block-offset] + [data-block-offset] {
       margin-top: 0.7em;
-    }
-    :global(.math-inline) {
-      display: inline-block;
-      vertical-align: middle;
-      padding-block: 0.12em;
-    }
-    :global(.math-inline),
-    :global(.math-display),
-    table {
-      max-width: 100%;
-      overflow-x: auto;
-      overflow-y: hidden;
-    }
-    pre {
-      padding-top: 40px;
-    }
-    pre :global(.copy-code-button) {
-      top: 6px;
-      min-height: 34px;
-      padding: 0 10px;
-      pointer-events: auto;
-      transform: none;
-      opacity: 0.85;
-      &::after {
-        content: "复制完整代码";
-      }
     }
   }
   overflow-wrap: anywhere;
@@ -513,6 +489,25 @@
     cursor: pointer;
     &:disabled {
       opacity: 0.45;
+    }
+  }
+}
+
+// Reserve the button's own row, outside the scrolling code. Touch users
+// cannot hover to reveal it and it must not cover the first line.
+.chat-message-item :global(.markdown-body) {
+  pre {
+    padding-top: 40px;
+  }
+  pre :global(.copy-code-button) {
+    top: 6px;
+    min-height: 34px;
+    padding: 0 10px;
+    pointer-events: auto;
+    transform: none;
+    opacity: 0.85;
+    &::after {
+      content: "复制完整代码";
     }
   }
 }
@@ -801,6 +796,7 @@
   overflow: hidden;
   .chat-body-container {
     height: 100%;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -822,6 +818,13 @@
 
 // Phone landscape and the shorter keyboard viewport. Keep the reader and
 // textarea mounted, and let the toolbar scroll without wrapping the composer.
+:global([data-nc-layout="single"]) .chat {
+  min-height: 0;
+  .chat-input {
+    max-height: calc(var(--visible-height, 100dvh) * 0.35);
+  }
+}
+
 :global([data-nc-compact]) .chat {
   :global(.window-header) {
     padding: 3px 12px;
@@ -843,6 +846,7 @@
     padding: 6px 12px 12px;
   }
   .chat-input-panel {
+    flex: none;
     padding: 4px 12px;
     .chat-input-actions {
       overflow-x: auto;
@@ -860,13 +864,17 @@
     min-width: 0;
   }
   .chat-input {
-    padding-block: 5px;
+    min-width: 0;
+    padding: 4px 10px;
     min-height: 42px;
     max-height: clamp(42px, calc(var(--visible-height) * 0.23), 96px);
   }
   .chat-input-send {
-    right: 4px;
-    bottom: 4px;
+    position: static;
+    align-self: flex-end;
+    flex-shrink: 0;
+    margin: 3px;
+    min-height: 36px;
     padding: 9px;
   }
   .prompt-hints {
@@ -874,18 +882,59 @@
   }
 }
 
-@media (min-width: 480px) {
-  :global([data-nc-shallow]) .chat .chat-input-panel {
+:global([data-nc-shallow]) .chat {
+  :global(.window-header-sub-title),
+  .prompt-toast {
+    display: none;
+  }
+  .chat-input-panel {
     display: flex;
     flex-direction: row;
     gap: 10px;
     .chat-input-actions {
-      flex: 0 0 42%;
+      flex: 0 0 28%;
+      @media (max-width: 479px) {
+        display: none;
+      }
     }
     .prompt-hints {
       position: absolute;
       inset-inline: 0;
       bottom: 100%;
     }
+  }
+  .chat-body {
+    // Keep the same top inset when only the keyboard height changes.
+    // Moving it here shifts the paragraph captured on the next rotation.
+    padding-bottom: 0;
+  }
+  .long-message nav {
+    position: static;
+  }
+}
+
+// When even a header, one message line and a composer cannot coexist,
+// put back, draft and send on one row. Keep navigation even if the small
+// viewport was caused by split-screen mode rather than a keyboard.
+:global([data-nc-minimal]) .chat {
+  :global(.window-header) {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    z-index: 1;
+    padding: 3px;
+    border: 0;
+    > :not(:first-child) {
+      display: none;
+    }
+    button {
+      transition: none;
+    }
+  }
+  .chat-input-panel .chat-input-actions {
+    display: none;
+  }
+  .chat-input-panel {
+    padding: 0 6px 0 46px;
   }
 }

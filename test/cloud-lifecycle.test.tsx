@@ -316,7 +316,12 @@ test("a delayed sync offers a retry that starts at heads and clears on success",
   await setup();
   await tick(9200);
   expect(mock).toHaveBeenCalledTimes(3);
-  expect(readTrace().match(/sync-\w+/g)).toEqual(["sync-wake", "sync-delay"]);
+  expect(readTrace().match(/sync-\w+/g)).toEqual([
+    "sync-wake",
+    "sync-check",
+    "sync-failed",
+    "sync-delay",
+  ]);
   expect(screen.getByText(/多次同步未完成/)).toBeInTheDocument();
   fireEvent.click(screen.getByText("重试同步"));
   await tick(1);
@@ -543,4 +548,32 @@ describe("real account controller and cloud provider", () => {
     expect(heads()).toBe(2);
     expect(locked).not.toHaveBeenCalled();
   });
+});
+
+test("an idle foreground poll keeps the last clean badge until an edit occurs", async () => {
+  const { CloudProvider, CloudControls } = await import(
+    "../app/account/cloud-controls"
+  );
+  render(
+    <CloudProvider>
+      <CloudControls narrow />
+    </CloudProvider>,
+  );
+  await tick(200);
+  const badge = screen.getByRole("button", { name: /云同步 ·/ });
+  expect(badge).toHaveTextContent("已同步");
+  let done!: (r: Response) => void;
+  mock.mockImplementationOnce(() => new Promise((resolve) => (done = resolve)));
+  await tick(90000);
+  expect(mock).toHaveBeenCalledTimes(2);
+  expect(badge).toHaveTextContent("已同步");
+  expect(badge.title).toContain("核对");
+  act(() => store.setState({ sessions: store.getState().sessions }));
+  expect(badge).not.toHaveTextContent("已同步");
+  await act(async () => done(response()));
+  expect(badge).toHaveTextContent("待同步");
+  await tick(2500);
+  expect(badge).toHaveTextContent("已同步");
+  dispatch("nc-account-paused");
+  expect(badge).toHaveTextContent("已暂停");
 });

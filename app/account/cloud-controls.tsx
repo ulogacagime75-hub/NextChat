@@ -55,6 +55,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
     let abort = new AbortController();
     let applying = false;
     let awaitingResult = false;
+    let traceRequest = false;
     const unpaused = () => !document.documentElement.dataset.ncPaused;
     // Account readiness, connectivity and a usable foreground can arrive in
     // any order. Retain the grant for this interval until the next pause.
@@ -79,6 +80,15 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       );
       const send: Transport = (op) => {
         if (!active()) throw new SyncPaused();
+        if (op.op === "heads" && traceRequest) {
+          traceRequest = false;
+          traceUI("sync-check");
+          return request(op).catch((error) => {
+            if (active() && !(error instanceof SyncPaused))
+              traceUI("sync-failed");
+            throw error;
+          });
+        }
         return request(op);
       };
       return { active, send };
@@ -112,6 +122,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
         if (
           awaitingResult &&
           !progress.paused &&
+          !progress.busy &&
           (!progress.pending || progress.delayed)
         ) {
           awaitingResult = false;
@@ -141,6 +152,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
     });
     const suspend = () => {
       awaitingResult = false;
+      traceRequest = false;
       abort.abort();
       runner.pause();
     };
@@ -152,6 +164,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
       runner.wake();
       traceUI("sync-wake");
       awaitingResult = true;
+      traceRequest = true;
     };
     const wake = () => {
       // Consume exactly one aborted interval. Later wake signals must
@@ -244,6 +257,17 @@ export function CloudControls({ narrow }: { narrow: boolean }) {
   if (!cloud || !selected) return null;
   const { enabled, progress } = cloud;
   const title = enabled ? progress.message : "同步未开启";
+  const compact = !enabled
+    ? "云同步"
+    : progress.paused
+    ? "已暂停"
+    : progress.delayed
+    ? "待重试"
+    : !progress.pending
+    ? "已同步"
+    : progress.busy
+    ? "同步中"
+    : "待同步";
   function clear() {
     request.current++;
     setLoading(false);
@@ -320,11 +344,9 @@ export function CloudControls({ narrow }: { narrow: boolean }) {
         }}
       >
         {narrow
-          ? enabled
-            ? progress.pending
-              ? "待同步"
-              : "已同步"
-            : "云同步"
+          ? compact
+          : progress.busy && !progress.pending
+          ? "文本已同步"
           : title}
       </button>
       <dialog

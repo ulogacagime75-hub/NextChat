@@ -132,6 +132,8 @@ export function ChatList(props: { narrow?: boolean }) {
     ],
   );
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const opening = useRef(false);
   const isMobileScreen = useMobileScreen();
 
   const onDragEnd: OnDragEndResponder = (result) => {
@@ -174,12 +176,26 @@ export function ChatList(props: { narrow?: boolean }) {
                 selected={i === selectedIndex}
                 onClick={() => {
                   if (document.hidden || document.body.inert) return;
-                  if (useChatStore.getState().sessions[i]?.id !== item.id)
-                    return;
+                  const current = useChatStore.getState();
+                  if (current.sessions[i]?.id !== item.id) return;
+                  // HashRouter pushes synchronously but the new screen can
+                  // commit later. Allow another selection, never push the
+                  // identical route twice or debounce a return to the list.
+                  const inChat =
+                    pathname === Path.Chat ||
+                    window.location.hash === "#" + Path.Chat ||
+                    opening.current;
+                  if (inChat && current.currentSessionIndex === i) return;
                   traceUI("select");
                   selectSession(i);
                   if (document.hidden || document.body.inert) return;
-                  navigate(Path.Chat);
+                  if (!inChat) {
+                    opening.current = true;
+                    queueMicrotask(() => {
+                      opening.current = false;
+                    });
+                    navigate(Path.Chat);
+                  }
                   traceUI("navigated");
                 }}
                 onDelete={async (event) => {

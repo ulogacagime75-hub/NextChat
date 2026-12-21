@@ -57,7 +57,7 @@ const Block = React.memo(function Block({
 // Share one observer per mounted page. Keep the original text in place
 // until each block approaches the viewport. Unmounting drops all block
 // trees, offsets and observers. No global cache retains conversation data.
-function FormattedPage({
+const FormattedPage = React.memo(function FormattedPage({
   text,
   page,
   definitions,
@@ -96,8 +96,10 @@ function FormattedPage({
   }, [needed]);
   useEffect(() => {
     if (!node.current || typeof IntersectionObserver === "undefined") return;
+    let active = true;
     const observer = new IntersectionObserver(
       (entries) => {
+        if (!active) return;
         const offsets = entries
           .filter((entry) => entry.isIntersecting)
           .map((entry) => {
@@ -110,7 +112,10 @@ function FormattedPage({
       { rootMargin: "480px" },
     );
     for (const child of node.current.children) observer.observe(child);
-    return () => observer.disconnect();
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
   }, [page]);
   return (
     <div ref={node}>
@@ -130,7 +135,7 @@ function FormattedPage({
       ))}
     </div>
   );
-}
+});
 
 function locate(pages: ReaderPage[], offset: number) {
   const index = pages.findIndex((part) => part.end > offset);

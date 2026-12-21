@@ -85,6 +85,20 @@
   color: white;
   border-radius: 10px;
 }
+
+// The server-rendered gate must also be useful if the JS bundle never loads.
+// Reserve the two lines up front so that the card doesn't jump on slow links.
+.startupHint {
+  animation: startupHelp 0s 12s both;
+}
+@keyframes startupHelp {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
 .account {
   display: flex;
   align-items: center;
@@ -168,6 +182,10 @@
 
 // Body remains inert and transparent. An overdue recovery may also show
 // a non-private action in the modal top layer.
+.checking {
+  // Don't let the mobile body colour bleed through the concealed document.
+  background: #f2f6f5;
+}
 .checking::after {
   content: attr(data-nc-status);
   visibility: visible;

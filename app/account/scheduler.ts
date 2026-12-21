@@ -24,6 +24,7 @@ export function scheduleCloud(
     paused = false,
     busy = false,
     stopped = false,
+    unverified = true,
     pending = false,
     failures = 0,
     siteFailures = 0,
@@ -31,6 +32,7 @@ export function scheduleCloud(
     notBefore = 0,
     autoRetryAt = 0;
   const status = (message: string, dirty = true) => {
+    unverified = dirty;
     if (!stopped)
       report({
         message,
@@ -97,7 +99,12 @@ export function scheduleCloud(
     }
     busy = true;
     pending = false;
-    status(manualId ? "正在备份" : "正在同步");
+    // A routine heads scan is not evidence of unsent edits. Carry the
+    // prior result only while clean, until an edit, failure or new result.
+    status(
+      manualId ? "正在备份" : unverified ? "正在同步" : "正在核对云端版本",
+      !!manualId || unverified,
+    );
     try {
       const r = await run(manualId);
       if (stopped || started !== generation) return;
@@ -179,6 +186,7 @@ export function scheduleCloud(
     edit() {
       if (stopped || paused) return;
       pending = true;
+      if (busy && !unverified) status("有更改待同步");
       if (!busy) {
         status(online() ? "有更改待同步" : "离线，联网后重试");
         schedule(2500);

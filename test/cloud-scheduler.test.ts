@@ -249,3 +249,34 @@ test("simultaneous site challenges trigger one check and keep the longest cooldo
   expect(run).toHaveBeenCalledTimes(1);
   r.stop();
 });
+
+test("a clean background check distinguishes verification from unsent changes", async () => {
+  const { r, run, report } = fixture();
+  await r.start();
+  let done!: (o: Outcome) => void;
+  run.mockImplementationOnce(() => new Promise((resolve) => (done = resolve)));
+  await jest.advanceTimersByTimeAsync(90000);
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(report.mock.lastCall?.[0]).toMatchObject({
+    busy: true,
+    pending: false,
+  });
+  r.edit();
+  expect(report.mock.lastCall?.[0]).toMatchObject({
+    busy: true,
+    pending: true,
+  });
+  done(success);
+  await jest.advanceTimersByTimeAsync(2499);
+  expect(report.mock.lastCall?.[0]).toMatchObject({
+    busy: false,
+    pending: true,
+  });
+  await jest.advanceTimersByTimeAsync(1);
+  expect(run).toHaveBeenCalledTimes(3);
+  expect(report.mock.lastCall?.[0]).toMatchObject({
+    busy: false,
+    pending: false,
+  });
+  r.stop();
+});

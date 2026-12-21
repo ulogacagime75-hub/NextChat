@@ -55,7 +55,11 @@ test("keyboard pan, transient zero and zoom don't hide the composer or switch mo
   function Layout({ enabled }: { enabled: boolean }) {
     const ref = useRef<HTMLDivElement>(null);
     useMobileViewport(ref, enabled);
-    return <div ref={ref} />;
+    return (
+      <div ref={ref}>
+        <div data-nc-reader="" />
+      </div>
+    );
   }
   const view = Object.assign(new EventTarget(), {
     height: 390,
@@ -65,6 +69,10 @@ test("keyboard pan, transient zero and zoom don't hide the composer or switch mo
   Object.assign(window, { visualViewport: view });
   const { container, rerender } = render(<Layout enabled />);
   const el = container.firstElementChild as HTMLElement;
+  const oldInsets: boolean[] = [];
+  el.firstElementChild!.addEventListener("nc-reader-reflow", () => {
+    oldInsets.push(el.hasAttribute("data-nc-compact"));
+  });
   const height = () => el.style.getPropertyValue("--visible-height");
   const frame = () =>
     new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -86,11 +94,38 @@ test("keyboard pan, transient zero and zoom don't hide the composer or switch mo
   view.dispatchEvent(new Event("resize"));
   await frame();
   expect(height()).toBe("165px");
+  expect(el).not.toHaveAttribute("data-nc-minimal");
+  view.scale = 1;
+  view.dispatchEvent(new Event("resize"));
+  await frame();
+  expect(height()).toBe("90px");
+  expect(el).toHaveAttribute("data-nc-minimal");
+  // Chrome can update layout before publishing the next visual viewport.
+  Object.assign(window, { innerHeight: 310 });
+  view.height = 800;
+  fireEvent(window, new Event("orientationchange"));
+  await frame();
+  expect(height()).toBe("310px");
+  expect(el.style.getPropertyValue("--visible-top")).toBe("0px");
+  expect(el).not.toHaveAttribute("data-nc-minimal");
+  expect(el).not.toHaveAttribute("data-nc-shallow");
+  expect(oldInsets).toEqual([]);
+  Object.assign(window, { innerHeight: 800 });
+  fireEvent(window, new Event("focusout"));
+  await frame();
+  expect(height()).toBe("800px");
+  expect(el).not.toHaveAttribute("data-nc-compact");
+  expect(oldInsets).toEqual([true]);
+  view.height = 340;
+  view.dispatchEvent(new Event("resize"));
+  await frame();
+  expect(oldInsets).toEqual([true, false]);
   rerender(<Layout enabled={false} />);
   view.scale = 1;
   view.dispatchEvent(new Event("resize"));
   await frame();
   expect(height()).toBe("");
   expect(el).not.toHaveAttribute("data-nc-shallow");
+  expect(el).not.toHaveAttribute("data-nc-minimal");
   expect(el).not.toHaveAttribute("data-nc-compact");
 });

@@ -334,3 +334,27 @@ test.each(["active", "locked", "replaced"])(
     }
   },
 );
+
+test("two quick activations push one route, a different selection still wins", async () => {
+  await mount(393);
+  const first = screen.getByText("short");
+  const next = screen.getByText("long");
+  first.closest<HTMLElement>("[data-rfd-draggable-id]")!.scrollIntoView =
+    jest.fn();
+  const before = store.currentSessionIndex;
+  try {
+    act(() => {
+      first.click();
+      store.currentSessionIndex = 0;
+      first.click();
+      next.click();
+    });
+    expect(selectSession.mock.calls).toEqual([[0], [3]]);
+    expect(screen.getByRole("status")).toHaveTextContent("/chat");
+    store.currentSessionIndex = 3;
+    next.click();
+    expect(selectSession).toHaveBeenCalledTimes(2);
+  } finally {
+    store.currentSessionIndex = before;
+  }
+});

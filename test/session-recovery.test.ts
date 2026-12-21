@@ -31,7 +31,7 @@ function response(status = 200, data: unknown = grant) {
     json: async () => data,
     headers: new Headers({
       "Content-Type": "application/json",
-      "Retry-After": "90",
+      ...(status === 429 && { "Retry-After": "90" }),
     }),
   } as Response;
 }
@@ -453,3 +453,176 @@ test("weak network retries coalesce wake storms without blocking manual retries"
   expect(remote).toHaveBeenCalledTimes(4);
   resumed();
 });
+
+test.each([408, 499])(
+  "an interrupted identity response (%i) keeps only an existing lease, then rechecks",
+  async (status) => {
+    const interrupted = {
+      status,
+      ok: false,
+      json: async () => {
+        throw new SyntaxError("empty");
+      },
+    } as unknown as Response;
+    remote.mockResolvedValueOnce(interrupted);
+    start();
+    await tick(999);
+    expect(ui.lock).not.toHaveBeenCalled();
+    expect(unlock).not.toHaveBeenCalled();
+    expect(document.documentElement.dataset.ncPaused).toBe("1");
+    await tick(1);
+    resumed();
+    remote.mockResolvedValueOnce(interrupted);
+    dispatch("nc-check-account");
+    await tick(999);
+    expect(ui.lock).not.toHaveBeenCalled();
+    expect(unlock).toHaveBeenCalledTimes(1);
+    expect(document.body.inert).toBe(false);
+    expect(document.documentElement.dataset.ncPaused).toBe("1");
+    await tick(1);
+    resumed();
+    expect(remote).toHaveBeenCalledTimes(4);
+    expect(unlock).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each(["matching", "denied", "interrupted", "key", "epoch"])(
+  "a lost connection during site verification permits only one replacement (%s)",
+  async (result) => {
+    start();
+    await tick();
+    const disconnect = async () => {
+      online = false;
+      dispatch("offline");
+      throw new DOMException("interrupted", "AbortError");
+    };
+    remote.mockImplementationOnce(disconnect);
+    dispatch("nc-site-access-blocked");
+    await tick(2000);
+    protectedView();
+    expect(lock).not.toHaveBeenCalled();
+    expect(remote).toHaveBeenCalledTimes(2);
+    if (result === "epoch")
+      localStorage.setItem("test:recovery", "active:different");
+    if (result === "denied") remote.mockResolvedValueOnce(challenge);
+    if (result === "interrupted") remote.mockImplementationOnce(disconnect);
+    if (result === "key")
+      remote.mockResolvedValueOnce(
+        response(200, { ...grant, keyTag: "1".repeat(64) }),
+      );
+    connect();
+    connect();
+    await tick(2000);
+    if (result === "matching") {
+      resumed();
+      expect(lock).not.toHaveBeenCalled();
+    } else {
+      expect(lock).toHaveBeenCalledTimes(1);
+      protectedView();
+    }
+    if (result !== "matching") connect();
+    await tick(60000);
+    expect(remote).toHaveBeenCalledTimes(result === "epoch" ? 2 : 3);
+    expect(unlock).toHaveBeenCalledTimes(1);
+    expect(ui.open).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each([401, 503, 499])(
+  "identity status %i honours a server wait across wake signals",
+  async (status) => {
+    const unavailable = response(status);
+    unavailable.headers.set("Retry-After", "93");
+    if (status === 401) unavailable.headers.delete("Content-Type");
+    remote.mockResolvedValueOnce(unavailable);
+    start();
+    await tick(3000);
+    visibility(true);
+    visibility(false);
+    connect();
+    await tick(89999);
+    expect(remote).toHaveBeenCalledTimes(1);
+    expect(ui.open).not.toHaveBeenCalled();
+    expect(unlock).not.toHaveBeenCalled();
+    await tick(1);
+    resumed();
+    expect(remote).toHaveBeenCalledTimes(2);
+    expect(unlock).toHaveBeenCalledTimes(1);
+  },
+);
+
+test("a true rejection still wins if connectivity changes during the site check", async () => {
+  start();
+  await tick();
+  remote.mockImplementationOnce(async () => {
+    online = false;
+    dispatch("offline");
+    return challenge;
+  });
+  dispatch("nc-site-access-blocked");
+  await tick(1001);
+  connect();
+  await tick(120000);
+  expect(remote).toHaveBeenCalledTimes(2);
+  expect(lock).toHaveBeenCalledTimes(1);
+  protectedView();
+});
+
+test("a late account challenge extends a sync gate through the longest server deadline", async () => {
+  const old = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute("open", "");
+  };
+  try {
+    start();
+    await tick();
+    let finish!: (res: Response) => void;
+    remote.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = resolve)),
+    );
+    await tick(120000);
+    expect(remote).toHaveBeenCalledTimes(2);
+    dispatch("nc-site-access-blocked");
+    protectedView();
+    const late = response(401);
+    late.headers.set("Content-Type", "text/html");
+    late.headers.set("Retry-After", "93");
+    finish(late);
+    await tick(3000);
+    dispatch("online");
+    dispatch("nc-retry-account");
+    dispatch("nc-site-access-blocked");
+    await tick(89999);
+    expect(remote).toHaveBeenCalledTimes(2);
+    expect(lock).not.toHaveBeenCalled();
+    protectedView();
+    await tick(1);
+    expect(remote).toHaveBeenCalledTimes(3);
+    expect(unlock).toHaveBeenCalledTimes(1);
+    resumed();
+  } finally {
+    HTMLDialogElement.prototype.showModal = old;
+  }
+});
+
+test.each([
+  [401, grant, "account-denied"],
+  [403, grant, "account-denied"],
+  [409, grant, "account-invalid"],
+  [200, { ...grant, keyTag: "unexpected" }, "account-invalid"],
+  [200, { ...grant, id: "another" }, "account-invalid"],
+] as const)(
+  "an unsafe account response (%i) leaves only a reason category",
+  async (status, data, code) => {
+    const { readTrace } = await import("../app/account/ui-trace");
+    start();
+    await tick();
+    remote.mockResolvedValueOnce(response(status, data));
+    dispatch("nc-check-account");
+    await tick();
+    protectedView();
+    expect(lock).toHaveBeenCalledTimes(1);
+    expect(readTrace().split(" ")[0]).toBe(code);
+    expect(readTrace()).not.toMatch(/another|fixture|unexpected|account-start/);
+  },
+);

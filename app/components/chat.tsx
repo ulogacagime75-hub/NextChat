@@ -8,6 +8,7 @@ import {
 } from "./use-chat-position";
 import { LongMessage, richTextLimit } from "./long-message";
 import { useChatDraft } from "./use-chat-draft";
+import { fillsComposer, useMessagePrefill } from "./use-message-prefill";
 import { useDebouncedCallback } from "use-debounce";
 import React, {
   Fragment,
@@ -485,12 +486,26 @@ function useScrollToBottom(
   restoring: RefObject<boolean>,
 ) {
   const [autoScroll, setAutoScroll] = useState(bottom);
+  const frame = useRef<number | undefined>(undefined);
+  const cancelScroll = useCallback(() => {
+    if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+    frame.current = undefined;
+  }, []);
+  useEffect(() => {
+    window.addEventListener("nc-save-draft", cancelScroll);
+    return () => {
+      window.removeEventListener("nc-save-draft", cancelScroll);
+      cancelScroll();
+    };
+  }, [cancelScroll]);
   const scrollDomToBottom = useCallback(() => {
     const dom = scrollRef.current;
-    if (dom) {
-      requestAnimationFrame(() => {
+    if (dom && frame.current === undefined) {
+      frame.current = requestAnimationFrame(() => {
+        frame.current = undefined;
         if (
           scrollRef.current !== dom ||
+          document.hidden ||
           document.body.inert ||
           restoring.current
         )
@@ -517,6 +532,7 @@ function useScrollToBottom(
   return {
     scrollRef,
     autoScroll,
+    cancelScroll,
     setAutoScroll,
     scrollDomToBottom,
   };
@@ -1047,7 +1063,7 @@ function ChatView() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const position = useChatPosition(scrollRef, session.id);
   const bottom = position.initial?.bottom ?? true;
-  const { setAutoScroll, scrollDomToBottom } = useScrollToBottom(
+  const { setAutoScroll, scrollDomToBottom, cancelScroll } = useScrollToBottom(
     scrollRef,
     userInput !== "",
     bottom,
@@ -1056,6 +1072,7 @@ function ChatView() {
   const [hitBottom, setHitBottom] = useState(bottom);
   const isMobileScreen = useMobileScreen();
   const navigate = useNavigate();
+  const prefill = useMessagePrefill(isMobileScreen, inputRef, setUserInput);
   const [attachImages, setAttachImages] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
 
@@ -1075,7 +1092,9 @@ function ChatView() {
   const [inputRows, setInputRows] = useState(2);
   const measure = useDebouncedCallback(
     () => {
-      const rows = inputRef.current ? autoGrowTextArea(inputRef.current) : 1;
+      const editor = inputRef.current;
+      if (!editor) return;
+      const rows = fillsComposer(editor.value) ? 20 : autoGrowTextArea(editor);
       const inputRows = Math.min(
         20,
         Math.max(2 + Number(!isMobileScreen), rows),
@@ -1641,12 +1660,22 @@ function ChatView() {
         <div className="window-header" data-tauri-drag-region>
           {isMobileScreen && (
             <div className="window-actions">
-              <div className={"window-action-button"}>
+              <div className={"window-action-button"} data-nc-back="">
                 <IconButton
                   icon={<ReturnIcon />}
                   bordered
                   title={Locale.Chat.Actions.ChatList}
-                  onClick={() => navigate(Path.Home)}
+                  onClick={() => {
+                    if (
+                      document.hidden ||
+                      document.body.inert ||
+                      window.location.hash === "#" + Path.Home ||
+                      scrollRef.current?.closest("[inert]")
+                    )
+                      return;
+                    cancelScroll();
+                    navigate(Path.Home);
+                  }}
                 />
               </div>
             </div>
@@ -1735,6 +1764,7 @@ function ChatView() {
               onScroll={(e) => onChatBodyScroll(e.currentTarget)}
               onMouseDown={() => inputRef.current?.blur()}
               onTouchStart={() => {
+                cancelScroll();
                 inputRef.current?.blur();
                 setAutoScroll(false);
               }}
@@ -1948,8 +1978,8 @@ function ChatView() {
                                 content={text}
                                 fontSize={fontSize}
                                 fontFamily={fontFamily}
-                                onDoubleClickCapture={() => {
-                                  if (isMobileScreen) setUserInput(text);
+                                onDoubleClickCapture={(event) => {
+                                  void prefill(event.target, text);
                                 }}
                               />
                             ) : (
@@ -1962,9 +1992,8 @@ function ChatView() {
                                   !isUser
                                 }
                                 //   onContextMenu={(e) => onRightClick(e, message)} // hard to use
-                                onDoubleClickCapture={() => {
-                                  if (!isMobileScreen) return;
-                                  setUserInput(getMessageTextContent(message));
+                                onDoubleClickCapture={(event) => {
+                                  void prefill(event.target, text);
                                 }}
                                 fontSize={fontSize}
                                 fontFamily={fontFamily}

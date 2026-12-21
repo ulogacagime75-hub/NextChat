@@ -49,28 +49,43 @@ export function useMobileViewport(
     const view = window.visualViewport;
     let frame = 0;
     let previousWidth = 0;
+    let previousCompact = false;
     const measure = () => {
       frame = 0;
       if (view && Math.abs(view.scale - 1) > 0.01) return;
-      const height = Math.floor(view?.height ?? window.innerHeight);
+      // During rotation the layout may have resized before the visual
+      // viewport catches up. Don't place send beyond either lower edge.
+      const height = Math.floor(
+        Math.min(view?.height ?? window.innerHeight, window.innerHeight),
+      );
       const width = window.innerWidth;
       if (height <= 0 || width <= 0) return; // Transient zero during rotation / resume.
-      if (previousWidth && previousWidth !== width) {
-        // The previous width is still in effect, so the reader can measure
-        // the visible paragraph before the next line wrap.
+      const compact = height <= 540;
+      if (
+        previousWidth &&
+        (previousWidth !== width || previousCompact !== compact)
+      ) {
+        // Measure before line wraps or reader insets change. A keyboard
+        // opening in portrait can cross the compact threshold at fixed width.
         el
           .querySelector("[data-nc-reader]")
           ?.dispatchEvent(new Event("nc-reader-reflow"));
       }
       previousWidth = width;
+      previousCompact = compact;
       el.style.setProperty("--visible-width", width + "px");
       el.style.setProperty("--visible-height", height + "px");
       el.style.setProperty(
         "--visible-top",
-        Math.max(0, view?.offsetTop ?? 0) + "px",
+        Math.max(
+          0,
+          Math.min(view?.offsetTop ?? 0, window.innerHeight - height),
+        ) + "px",
       );
-      el.toggleAttribute("data-nc-compact", height <= 540);
+      el.toggleAttribute("data-nc-compact", compact);
       el.toggleAttribute("data-nc-shallow", height <= 230);
+      // Header + composer + one line and margins use about 135 CSS pixels.
+      el.toggleAttribute("data-nc-minimal", height <= 135);
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(measure);
@@ -79,16 +94,23 @@ export function useMobileViewport(
     const unsubscribe = subscribe(schedule);
     view?.addEventListener("resize", schedule);
     view?.addEventListener("scroll", schedule);
+    window.addEventListener("orientationchange", schedule);
+    window.addEventListener("focusout", schedule);
+    window.addEventListener("focusin", schedule);
     return () => {
       unsubscribe();
       view?.removeEventListener("resize", schedule);
       view?.removeEventListener("scroll", schedule);
+      window.removeEventListener("orientationchange", schedule);
+      window.removeEventListener("focusout", schedule);
+      window.removeEventListener("focusin", schedule);
       if (frame) cancelAnimationFrame(frame);
       el.style.removeProperty("--visible-width");
       el.style.removeProperty("--visible-height");
       el.style.removeProperty("--visible-top");
       el.removeAttribute("data-nc-compact");
       el.removeAttribute("data-nc-shallow");
+      el.removeAttribute("data-nc-minimal");
     };
   }, [enabled, ref]);
 }

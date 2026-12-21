@@ -330,6 +330,37 @@ async function exercise(browser) {
   assert.equal(await editor.inputValue(), draft + "-offline");
   console.log("PASS online first, UI first, delayed grant, repeated signals");
 
+  // Open a long conversation during the stale network interval. Hide it
+  // immediately after tapping the row, then hold the new account response.
+  await back();
+  before = heads;
+  const initialDocs = documents;
+  await ctx.setOffline(true);
+  await page.locator('[data-rfd-draggable-id="row1"] button').first().tap();
+  await hide();
+  await ageLease(20 * 60000);
+  await show(true);
+  await interactive();
+  await page.locator("[data-reader-page]").waitFor();
+  assert.equal(await editor.inputValue(), "");
+  const heldGrant = Promise.withResolvers();
+  answer = () => heldGrant.promise;
+  const newAccount = page.waitForRequest(origin + "/api/account");
+  await ctx.setOffline(false);
+  await newAccount;
+  await wake();
+  await back();
+  await open(0);
+  assert.equal(await editor.inputValue(), draft + "-offline");
+  assert.equal(heads, before);
+  heldGrant.resolve({ json: me });
+  answer = () => ({ json: me });
+  await freshSync(before);
+  assert.equal(documents, initialDocs);
+  console.log(
+    "PASS long entry, offline suspension, switch during renewal, one scan",
+  );
+
   const trace = await page.evaluate(() =>
     JSON.parse(sessionStorage.getItem("nc:ui-trace:v1")),
   );
@@ -350,6 +381,27 @@ async function exercise(browser) {
   ])
     assert.ok(!JSON.stringify(trace).includes(text));
   console.log("PASS content-free trace, no identity or draft");
+
+  // Lose visibility after the route has settled, without resize/navigation.
+  await page.waitForFunction(() =>
+    JSON.parse(sessionStorage.getItem("nc:ui-trace:v1") || "[]").some(
+      ([name]) => name === "reader",
+    ),
+  );
+  const reader = page.locator("[data-nc-reader]");
+  await reader.evaluate((node) => {
+    node.parentElement.style.opacity = "0";
+  });
+  const fallback = page.getByRole("link", { name: "返回会话列表" });
+  await fallback.waitFor({ timeout: 7000 });
+  await reader.evaluate((node) => {
+    node.parentElement.style.removeProperty("opacity");
+  });
+  await fallback.waitFor({ state: "detached", timeout: 4000 });
+  assert.equal(await editor.inputValue(), draft + "-offline");
+  console.log(
+    "PASS late ancestor cover without resize, recovers without navigation",
+  );
 
   // Independently simulate a mounted but transparent reading surface.
   // No reload or replay of a message is needed to reach the list again.
@@ -448,6 +500,40 @@ const browser = await chromium.launch({
 });
 try {
   await exercise(browser);
+  // A failed JS boot cannot rely on another JS timeout to explain a delay.
+  const cold = await browser.newContext({
+    javaScriptEnabled: false,
+    serviceWorkers: "block",
+  });
+  const page = await cold.newPage();
+  let calls = 0;
+  await page.route("**/*", (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (
+      url.origin === origin &&
+      request.method() === "GET" &&
+      !url.pathname.startsWith("/api/")
+    ) {
+      return route.continue();
+    }
+    calls++;
+    return route.abort();
+  });
+  await page.goto(origin);
+  await page.getByRole("heading", { name: "正在验证身份" }).waitFor();
+  const hint = page.getByText(/若一直没有进展/);
+  const opacity = () => hint.evaluate((el) => getComputedStyle(el).opacity);
+  assert.equal(await opacity(), "0");
+  // Poll from the test process. The page's JS and rAF callbacks are off.
+  const deadline = Date.now() + 18000;
+  while ((await opacity()) !== "1" && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.equal(await opacity(), "1");
+  assert.equal(await page.locator("textarea,.markdown-body").count(), 0);
+  assert.equal(calls, 0);
+  console.log("PASS delayed help with scripts disabled and no API access");
+  await cold.close();
 } finally {
   await browser.close();
 }

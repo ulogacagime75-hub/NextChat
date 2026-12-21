@@ -1,6 +1,8 @@
 import ReactMarkdown from "react-markdown";
+import { tryWrapHtmlCode } from "./markdown-html";
 import { MarkdownBoundary } from "./markdown-boundary";
-import { markdownPlugins, escapeBrackets } from "./markdown-plugins";
+import { MarkdownTable } from "./markdown-table";
+import { markdownPluginsFor, escapeBrackets } from "./markdown-plugins";
 import { useRef, useState, RefObject, useEffect, useMemo } from "react";
 import { copyToClipboard, useWindowSize } from "../utils";
 import mermaid from "mermaid";
@@ -132,16 +134,16 @@ export function PreCode(props: { children: any }) {
   return (
     <>
       <pre ref={ref}>
-        <span
+        <button
+          type="button"
+          aria-label={Locale.Chat.Actions.Copy}
           className="copy-code-button"
           onClick={() => {
-            if (ref.current) {
-              copyToClipboard(
-                ref.current.querySelector("code")?.innerText ?? "",
-              );
-            }
+            if (document.body.inert || document.hidden) return;
+            const code = ref.current?.querySelector("code")?.textContent;
+            if (code != null) void copyToClipboard(code);
           }}
-        ></span>
+        />
         {props.children}
       </pre>
       {mermaidCode.length > 0 && (
@@ -227,27 +229,6 @@ function CustomCode(props: { children: any; className?: string }) {
   );
 }
 
-function tryWrapHtmlCode(text: string) {
-  // try add wrap html code (fixed: html codeblock include 2 newline)
-  // ignore embed codeblock
-  if (text.includes("```")) {
-    return text;
-  }
-  return text
-    .replace(
-      /([`]*?)(\w*?)([\n\r]*?)(<!DOCTYPE html>)/g,
-      (match, quoteStart, lang, newLine, doctype) => {
-        return !quoteStart ? "\n```html\n" + doctype : match;
-      },
-    )
-    .replace(
-      /(<\/body>)([\r\n\s]*?)(<\/html>)([\n\r]*)([`]*)([\n\r]*?)/g,
-      (match, bodyEnd, space, htmlEnd, newLine, quoteEnd) => {
-        return !quoteEnd ? bodyEnd + space + htmlEnd + "\n```\n" : match;
-      },
-    );
-}
-
 function MarkdownContentView(props: { content: string }) {
   const escapedContent = useMemo(() => {
     return tryWrapHtmlCode(escapeBrackets(props.content));
@@ -255,8 +236,9 @@ function MarkdownContentView(props: { content: string }) {
 
   return (
     <ReactMarkdown
-      {...markdownPlugins}
+      {...markdownPluginsFor(escapedContent)}
       components={{
+        table: MarkdownTable,
         pre: PreCode,
         code: CustomCode,
         p: (pProps) => <p {...pProps} dir="auto" />,
@@ -310,7 +292,15 @@ export function Markdown(
       }}
       ref={mdRef}
       onContextMenu={props.onContextMenu}
-      onDoubleClickCapture={props.onDoubleClickCapture}
+      onDoubleClickCapture={(event) => {
+        if (
+          document.body.inert ||
+          document.hidden ||
+          (event.target as HTMLElement).closest("a, button")
+        )
+          return;
+        props.onDoubleClickCapture?.(event);
+      }}
       dir="auto"
     >
       {props.loading ? (
